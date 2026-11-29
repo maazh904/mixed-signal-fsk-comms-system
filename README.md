@@ -44,17 +44,28 @@ The planned system consists of:
 - [ ] Milestone 7: Integrate programmable attenuation and user interface
 - [ ] Milestone 8: Design, fabricate, and validate a custom PCB
 
-## Current Progress
+## Development Progress
 
-Initial KiCad schematic development has begun, including:
+### Milestone 0 — Initial Transmitter Schematic
 
-- Creation of a custom LOLIN32 Lite schematic symbol.
-- Representation of the AD9833 module's external connections.
-- Initial SPI signal, power, and ground wiring.
-- Electrical Rules Checking (ERC) to identify and resolve connectivity issues.
+**Status:** Initial transmitter schematic completed; full system design in progress.
 
-**Note:** The existing schematic is preliminary and originated from an earlier DDS function-generator design. Pin assignments and physical header numbering still require verification. No FSK transmission or analog receiver testing has been completed yet.
+Designed an initial ESP32-controlled FSK transmitter schematic in KiCad.
 
+**Completed:**
+- Created custom schematic symbols for the 30-pin ESP32 DevKit and seven-pin AD9833 DDS module.
+- Defined SPI connections for SDATA, SCLK, and FSYNC.
+- Added 3.3 V power distribution, common ground connections, and a 100 nF decoupling capacitor.
+- Added an analog output connector for waveform measurement.
+- Ran KiCad Electrical Rules Checker (ERC), reporting zero violations with four test categories disabled.
+
+**Next Steps:**
+- Assemble the ESP32 and AD9833 transmitter on a breadboard.
+- Program the AD9833 to generate 1 kHz and 2 kHz sine waves.
+- Validate output frequency and waveform quality using the Digilent Analog Discovery 3.
+- Develop the analog receiver and complete the system-level schematic.
+
+**Note:** The initial schematic has not yet been physically validated. PCB footprints and physical header numbering require verification before fabrication.
 ## Planned Validation
 
 The completed prototype will be evaluated through:
