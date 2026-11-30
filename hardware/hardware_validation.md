@@ -66,7 +66,7 @@ where:
 The tuning word is calculated using:
 
 $$
-M = \operatorname{round}\left(\frac{f_{\text{out}}2^{28}}{f_{\text{MCLK}}}\right)
+M = \mathrm{round}\left(\frac{f_{\text{out}} \cdot 2^{28}}{f_{\text{MCLK}}}\right)
 $$
 
 For a 25 MHz master clock, the calculated tuning words are:
@@ -112,7 +112,7 @@ f_0 = \frac{1}{0.00050}
 $$
 
 $$
-\boxed{f_0 \approx 2000\,\text{Hz}}
+f_0 \approx 2000\,\text{Hz}
 $$
 
 The observed result is consistent with the programmed 2 kHz frequency register.
@@ -140,7 +140,7 @@ f_1 = \frac{1}{0.00025}
 $$
 
 $$
-\boxed{f_1 \approx 4000\,\text{Hz}}
+f_1 \approx 4000\,\text{Hz}
 $$
 
 The measured waveform is consistent with the programmed 4 kHz carrier.
