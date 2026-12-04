@@ -1,3 +1,4 @@
+
 # Mixed-Signal FSK Communication System
 
 **Status:** In Development | November 2026 – Present
@@ -10,7 +11,7 @@ The transmitter uses an ESP32 microcontroller to configure an AD9833 Direct Digi
 
 **The physical FSK transmitter has been successfully demonstrated.** Oscilloscope measurements showed sine-wave generation at approximately 2 kHz and 4 kHz, along with frequency switching during binary transmission.
 
-**The initial MCP6022 analog receiver and ADC signal-conditioning stages have also been assembled and tested.** Bench measurements demonstrated a nominal 1.65 V reference, approximately 4× amplification, filtered 2 kHz / 4 kHz carriers, and preserved FSK transitions through the final ADC-conditioning network. Live ESP32 ADC sampling and digital demodulation remain future work.
+**The initial MCP6022 analog receiver and ADC signal-conditioning stages have also been assembled and tested.** Bench measurements demonstrated a nominal 1.65 V reference, approximately 4× amplification, filtered 2 kHz / 4 kHz carriers, and preserved FSK transitions through the final ADC-conditioning network. Live ESP32 ADC acquisition of both known FSK carriers has now been demonstrated at an approximately 20 kS/s average rate; digital demodulation remains future work.
 
 The receiver uses MCP6022-based analog signal conditioning and will later incorporate ESP32 ADC sampling and Goertzel-based digital frequency detection to recover binary information.
 
@@ -21,10 +22,10 @@ The system is being characterized using the Digilent Analog Discovery 3, with fu
 The system consists of five major subsystems:
 
 1. **FSK Transmitter:** ESP32-controlled AD9833 DDS module generating programmable analog carrier frequencies. Initial hardware demonstration completed.
-2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware validation completed; fault protection and live ADC integration remain pending.
+2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware validation completed; GPIO34 live ADC acquisition demonstrated, with final fault protection still open.
 3. **Embedded DSP:** ESP32 ADC sampling and Goertzel-based frequency detection for binary demodulation. Planned.
 4. **User Interface:** OLED display, rotary encoder, and push buttons for configuration and system monitoring. Planned.
-5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter and receiver front-end measurements completed.
+5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter, analog receiver, and live ADC acquisition measurements completed.
 
 ## Hardware Components
 
@@ -45,7 +46,7 @@ The system consists of five major subsystems:
 - [x] Milestone 1: Develop ESP32 binary FSK transmitter firmware and complete initial software validation
 - [x] Milestone 2: Assemble transmitter hardware and demonstrate AD9833 waveform generation and FSK switching
 - [x] Milestone 3: Design and validate initial analog receiver and ADC signal-conditioning hardware (bench scope validation complete; fault protection remains open)
-- [ ] Milestone 4: Implement ESP32 ADC sampling
+- [x] Milestone 4: Demonstrate live ESP32 ADC acquisition of both 2 kHz and 4 kHz carriers (initial software-timed capture; jitter/protection refinements pending)
 - [ ] Milestone 5: Develop Goertzel-based FSK demodulation
 - [ ] Milestone 6: Implement message framing, synchronization, and data recovery
 - [ ] Milestone 7: Integrate programmable attenuation and user interface
@@ -298,8 +299,7 @@ Precise timing, frequency-error measurements, signal quality, and receiver perfo
 
 ### Milestone 3 — MCP6022 Analog Receiver Design and Initial Testing
 
-**Status: Completed — Initial Analog Hardware Validation**
-
+**Status: Completed — Initial Analog Hardware Validation**  
 **Test Date:** December 4, 2026
 
 Designed the analog receiver in KiCad and assembled its initial signal-conditioning stages on a breadboard. Measurements with the Digilent Analog Discovery 3 indicate that the circuit can shift, amplify, and filter the transmitter's 2 kHz and 4 kHz carriers while preserving their frequency transitions.
@@ -450,7 +450,7 @@ Follow-up AD3 measurements identified a channel-dependent offset: even with both
 **Not yet completed:**
 
 - Final ADC fault protection and conclusive startup/transient safety evaluation.
-- Live FSK connection to ESP32 GPIO34 and fixed-rate waveform sampling.
+- Precision verification of ADC sampling jitter and robust, hardware-timed acquisition (initial live acquisition is demonstrated).
 - KiCad schematic update to reflect the final 10 kΩ / 10 kΩ divider and 1 nF ADC input capacitor.
 - Paired frequency-response and gain measurements, plus formal distortion testing.
 - Goertzel-based frequency detection and decoded binary-data verification.
@@ -460,15 +460,59 @@ Follow-up AD3 measurements identified a channel-dependent offset: even with both
 
 ---
 
-## Next Milestone — ESP32 ADC Interface and Digital Acquisition
+### Milestone 4 — Live ESP32 ADC Acquisition of Known FSK Carriers
 
-1. Review the measured receiver signal limits and verify behavior during power-up and frequency switching.
-2. Finalize the ADC input-protection design and confirm safe operation with the 3.3 V ESP32.
-3. Update the KiCad receiver schematic to match the latest tested ADC divider and shunt-capacitor wiring.
-4. Sample the conditioned waveform using ESP32 ADC1 on GPIO34.
-5. Develop and test Goertzel-based 2 kHz / 4 kHz detection and message synchronization.
+**Status: Completed — Initial Acquisition Demonstration (December 4, 2026)**
 
-A SPICE simulation remains optional; the current progress is supported by physical measurements and analytical circuit calculations.
+Connected the ADC-conditioned analog receiver output to the classic ESP32's ADC1 input, GPIO34. The existing 1 kΩ series resistor and 1 nF shunt capacitor were retained. The transmitter continued generating the original FSK test sequence, `10110010`, at nominal 100 bits/s.
+
+#### 1. Initial live ADC range test
+
+Captured batches of 200 `analogRead()` conversions while the transmitter was idling at its default 2 kHz carrier. Across 12 reported captures, typical 12-bit readings were:
+
+| Metric | Observed |
+|---|---:|
+| Minimum | ~1,230 counts (one observed 1,197) |
+| Maximum | ~2,540 counts |
+| Average | ~1,886 counts |
+| Peak-to-peak range | ~1,310 counts |
+
+The readings varied through a substantial range without reaching 0 or 4095, supporting successful live ADC acquisition. Raw counts were not treated as precisely calibrated volts.
+
+#### 2. Software-timed waveform capture
+
+Used `micros()` to schedule a 200-sample block at a **target interval of 50 µs**, corresponding to 20,000 samples/s. Printing occurred after sampling. The firmware reported an **average sample rate of 20,002.0 samples/s** for both captured carrier cases. That is a +0.01% difference from the target average rate, **not** a per-sample jitter measurement.
+
+During the default 2 kHz idle period, the ADC values visibly repeated about every **10 samples**. Representative peaks from the posted sequence occurred at indices 2, 12, 22, and 32 (2522, 2518, 2533, and 2525 counts). At the reported sample rate, 10 samples per cycle implies approximately **2,000.2 Hz**.
+
+For the 4 kHz experiment, the idle-frequency selection was temporarily changed from `selectFSKFrequency(false)` to `selectFSKFrequency(true)`, leaving the rest of the FSK transmit logic unchanged. The ADC pattern then repeated about every **5 samples**: sample indices 0, 5, and 10 measured 2431, 2436, and 2437 counts. Five samples per cycle implies approximately **4,000.4 Hz**.
+
+| Test | Nominal carrier | Reported average sampling rate | Observed repeat period | Estimated carrier from sample spacing |
+|---|---:|---:|---:|---:|
+| Default idle | 2 kHz | 20,002.0 samples/s | ~10 samples | ~2,000.2 Hz |
+| Temporary idle override | 4 kHz | 20,002.0 samples/s | ~5 samples | ~4,000.4 Hz |
+
+These estimates are derived from short periodic sample sequences and an average sampling-rate report; they do not constitute calibrated carrier-frequency or jitter measurements. Only the printed portions of each capture were recorded in `results/adc_2khz_samples.csv` and `results/adc_4khz_samples.csv`.
+
+**Important:** The user was instructed to restore the original idle-frequency command, `selectFSKFrequency(false)`, after the 4 kHz test; the final reflashed firmware state was not separately verified. The ESP32 has not yet decoded bits or detected real-time transitions automatically.
+
+#### 3. Outcome and limitations
+
+- **Demonstrated:** Live ADC connection, wide-range 12-bit sample acquisition, software-scheduled capture near 20 kS/s, and visibly distinct digitized 2 kHz and 4 kHz waveforms.
+- **Not demonstrated:** Per-sample interval jitter, calibrated frequency accuracy, real-time bit decisions, frame synchronization, Goertzel demodulation, BER, comprehensive transient/fault protection, or final PCB-ready ADC interface design.
+- **Next:** Implement a two-bin Goertzel detector, initially on known carriers; then detect frequency changes during message transmission using symbol-aligned sampling. Refine ADC timing and input protection as part of the ongoing hardware work.
+
+**Detailed results:** [Milestone 4 ADC Acquisition Validation](docs/adc_sampling_validation.md)
+
+---
+
+## Next Milestone — Goertzel FSK Detection
+
+1. Restore and verify the original 2 kHz idle frequency after the controlled 4 kHz test.
+2. Implement Goertzel energy estimation for the 2 kHz and 4 kHz carriers using sampled blocks.
+3. Verify decisions against both known carrier frequencies before attempting message recovery.
+4. Characterize per-sample timing variability and improve acquisition with more robust timing if needed.
+5. Complete the outstanding ADC fault-protection and power-sequencing evaluation before considering the interface final.
 
 ## Planned System Validation
 
@@ -491,4 +535,4 @@ The repository distinguishes between software verification, initial hardware dem
 
 All reported physical measurements are based on actual oscilloscope observations, with limitations documented where appropriate.
 
-Initial analog receiver hardware validation is complete. Future development will focus on ADC protection and live sampling, embedded signal processing, communication synchronization, and custom PCB implementation.
+Initial analog receiver hardware validation and live acquisition of each known FSK carrier are complete. Future development will focus on ADC protection and hardware-timed sampling, embedded signal processing, communication synchronization, and custom PCB implementation.

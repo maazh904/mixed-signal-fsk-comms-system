@@ -1,76 +1,189 @@
-// Mixed-Signal FSK Communication System — Milestone 2
-// ESP32 Arduino framework + AD9833 DDS transmitter
-// STATUS: Software prototype, pending board compilation and hardware validation.
 
 #include <Arduino.h>
 #include <SPI.h>
-#include "ad9833_protocol.h"
 
-// PROVISIONAL wiring: verify against KiCad schematic and ESP32 variant.
-constexpr int PIN_FSYNC = 5;
-constexpr int PIN_SCLK  = 18;
-constexpr int PIN_MOSI  = 23;
+// ========================================
+// AD9833 FSK TRANSMITTER
+// ========================================
 
-// Confirm the oscillator frequency printed on your AD9833 module.
-constexpr double MCLK_HZ = 25000000.0;
-constexpr double FREQ_ZERO_HZ = 2000.0;
-constexpr double FREQ_ONE_HZ  = 4000.0;
-constexpr uint32_t BIT_DURATION_US = 10000; // nominal 100 bit/s
-constexpr char MESSAGE[] = "10110010";
+#define AD9833_FSYNC 5
+#define AD9833_SCLK  18
+#define AD9833_SDATA 23
 
-// CPOL=1, CPHA=0: clock idles high, data sampled on falling edge.
-SPISettings ad9833Spi(1000000, MSBFIRST, SPI_MODE2);
+const uint32_t MCLK = 25000000UL;
 
-void sendAD9833(uint16_t command) {
-  SPI.beginTransaction(ad9833Spi);
-  digitalWrite(PIN_FSYNC, LOW);
-  // Explicit most-significant byte first. FSYNC stays low for both bytes.
-  SPI.transfer(static_cast<uint8_t>(command >> 8));
-  SPI.transfer(static_cast<uint8_t>(command & 0xFF));
-  digitalWrite(PIN_FSYNC, HIGH);
-  SPI.endTransaction();
-}
+const float FREQ_0 = 2000.0f;
+const float FREQ_1 = 4000.0f;
 
-void programFrequency(uint8_t reg, double frequencyHz) {
-  const uint32_t word = AD9833::tuningWord(frequencyHz, MCLK_HZ);
-  sendAD9833(AD9833::lowerWord(word, reg));
-  sendAD9833(AD9833::upperWord(word, reg));
-}
+const unsigned int BIT_DURATION_MS = 10;
+const unsigned int MESSAGE_DELAY_MS = 1000;
 
-void initializeAD9833() {
-  sendAD9833(AD9833::B28 | AD9833::RESET);  // 0x2100
-  programFrequency(0, FREQ_ZERO_HZ);
-  programFrequency(1, FREQ_ONE_HZ);
-  sendAD9833(0xC000);  // PHASE0 = 0
-  sendAD9833(AD9833::selectWord(0)); // 0x2000: sine, FREQ0, reset off
-}
+const char* MESSAGE = "10110010";
 
-void sendMessage(const char* bits) {
-  // Schedule symbol boundaries relative to one start time rather than
-  // adding a full 10ms delay after every SPI transfer.
-  uint32_t nextBoundary = micros();
-  for (size_t i = 0; bits[i] != '\0'; ++i) {
-    if (bits[i] != '0' && bits[i] != '1') continue;
-    sendAD9833(AD9833::selectWord(bits[i] == '1' ? 1 : 0));
-    nextBoundary += BIT_DURATION_US;
-    // Signed difference is safe here because each wait is far below 2^31 us.
-    while (static_cast<int32_t>(micros() - nextBoundary) < 0) {
-      delayMicroseconds(20);
+SPISettings ad9833SPI(1000000, MSBFIRST, SPI_MODE2);
+
+// ========================================
+// ESP32 ADC RECEIVER TEST
+// ========================================
+
+const int ADC_PIN = 34;
+
+
+
+void readReceiverADC() {
+  static unsigned long lastRead = 0;
+  static bool captured = false;
+  if (captured) return;
+  captured = true;
+
+  if (millis() - lastRead < 500) return;
+  lastRead = millis();
+
+  const int N = 200;
+  const uint32_t SAMPLE_INTERVAL_US = 50;
+
+  uint16_t samples[N];
+  uint32_t timestamps[N];
+
+  uint32_t start = micros();
+
+  // Capture without printing during sampling
+  for (int i = 0; i < N; i++) {
+    while ((uint32_t)(micros() - start) <
+           (uint32_t)i * SAMPLE_INTERVAL_US) {
+      // Wait for next scheduled sample
     }
+
+    timestamps[i] = micros();
+    samples[i] = analogRead(ADC_PIN);
+  }
+
+  uint32_t duration =
+      timestamps[N - 1] - timestamps[0];
+
+  float actualRate =
+      (N - 1) * 1000000.0f / duration;
+
+  Serial.println();
+  Serial.println("=== ADC WAVEFORM CAPTURE ===");
+
+  Serial.print("Measured sample rate: ");
+  Serial.print(actualRate, 1);
+  Serial.println(" samples/sec");
+
+  Serial.println("First 40 samples:");
+
+  for (int i = 0; i < 40; i++) {
+    Serial.println(samples[i]);
   }
 }
 
-void setup() {
-  Serial.begin(115200);
-  pinMode(PIN_FSYNC, OUTPUT);
-  digitalWrite(PIN_FSYNC, HIGH);
-  SPI.begin(PIN_SCLK, -1, PIN_MOSI, PIN_FSYNC);
-  initializeAD9833();
-  Serial.println("AD9833 FSK TX initialized (hardware validation pending)");
-  Serial.println("Repeating bits: 10110010, nominal 100 bit/s");
+
+// ========================================
+// AD9833 COMMUNICATION
+// ========================================
+
+void writeAD9833(uint16_t data) {
+  SPI.beginTransaction(ad9833SPI);
+
+  digitalWrite(AD9833_FSYNC, LOW);
+  SPI.transfer16(data);
+  digitalWrite(AD9833_FSYNC, HIGH);
+
+  SPI.endTransaction();
 }
 
+uint32_t calculateTuningWord(float frequency) {
+  return (uint32_t)round(
+    ((double)frequency * 268435456.0) / MCLK
+  );
+}
+
+void setFrequencyRegister(uint8_t reg, float frequency) {
+  uint32_t word = calculateTuningWord(frequency);
+
+  uint16_t prefix = (reg == 0) ? 0x4000 : 0x8000;
+
+  uint16_t lowWord = prefix | (word & 0x3FFF);
+  uint16_t highWord = prefix | ((word >> 14) & 0x3FFF);
+
+  writeAD9833(lowWord);
+  writeAD9833(highWord);
+}
+
+void initializeAD9833() {
+  // Reset and enable B28 (28-bit frequency writes)
+  writeAD9833(0x2100);
+
+  setFrequencyRegister(0, FREQ_0);
+  setFrequencyRegister(1, FREQ_1);
+
+  // Configure phase registers to 0
+  writeAD9833(0xC000);
+  writeAD9833(0xE000);
+
+  // Exit reset, enable sine output, select FREQ0
+  writeAD9833(0x2000);
+}
+
+void selectFSKFrequency(bool bit) {
+  // FSELECT = bit 11
+  // Select FREQ1 for binary 1, FREQ0 for binary 0
+  writeAD9833(bit ? 0x2800 : 0x2000);
+}
+
+// ========================================
+// SETUP
+// ========================================
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(AD9833_FSYNC, OUTPUT);
+  digitalWrite(AD9833_FSYNC, HIGH);
+
+  SPI.begin(
+    AD9833_SCLK,
+    -1,
+    AD9833_SDATA,
+    AD9833_FSYNC
+  );
+
+  initializeAD9833();
+
+  // ADC configuration
+  pinMode(ADC_PIN, INPUT);
+  analogReadResolution(12);
+  analogSetPinAttenuation(ADC_PIN, ADC_11db);
+
+  Serial.println();
+  Serial.println("AD9833 FSK TX initialized");
+  Serial.println("Repeating bits: 10110010, nominal 100 bit/s");
+  Serial.println("ESP32 ADC voltage measurement initialized");
+}
+
+// ========================================
+// MAIN LOOP
+// ========================================
+
 void loop() {
-  sendMessage(MESSAGE);
-  delay(1000); // Demo-only inter-message gap, not receiver framing
+  // Transmit the binary message
+  for (int i = 0; MESSAGE[i] != '\0'; i++) {
+    bool bit = (MESSAGE[i] == '1');
+
+    selectFSKFrequency(bit);
+
+    delay(BIT_DURATION_MS);
+  }
+
+  // Return to 2kHz during the idle period
+  selectFSKFrequency(false);
+
+  // Measure the ADC throughout the idle period
+  unsigned long start = millis();
+
+  while (millis() - start < MESSAGE_DELAY_MS) {
+    readReceiverADC();
+    delay(10);
+  }
 }
