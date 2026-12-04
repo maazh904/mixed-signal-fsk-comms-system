@@ -1,4 +1,3 @@
-
 # Mixed-Signal FSK Communication System
 
 **Status:** In Development | November 2026 – Present
@@ -11,7 +10,7 @@ The transmitter uses an ESP32 microcontroller to configure an AD9833 Direct Digi
 
 **The physical FSK transmitter has been successfully demonstrated.** Oscilloscope measurements showed sine-wave generation at approximately 2 kHz and 4 kHz, along with frequency switching during binary transmission.
 
-**The initial MCP6022 analog receiver front end has also been assembled and tested.** Bench measurements verified a buffered 1.65 V reference, approximately 4× amplification, and low-pass-filtered FSK transitions. ESP32 ADC acquisition and digital demodulation remain future work.
+**The initial MCP6022 analog receiver and ADC signal-conditioning stages have also been assembled and tested.** Bench measurements demonstrated a nominal 1.65 V reference, approximately 4× amplification, filtered 2 kHz / 4 kHz carriers, and preserved FSK transitions through the final ADC-conditioning network. Live ESP32 ADC sampling and digital demodulation remain future work.
 
 The receiver uses MCP6022-based analog signal conditioning and will later incorporate ESP32 ADC sampling and Goertzel-based digital frequency detection to recover binary information.
 
@@ -22,7 +21,7 @@ The system is being characterized using the Digilent Analog Discovery 3, with fu
 The system consists of five major subsystems:
 
 1. **FSK Transmitter:** ESP32-controlled AD9833 DDS module generating programmable analog carrier frequencies. Initial hardware demonstration completed.
-2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware demonstrated; ADC interface validation pending.
+2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware validation completed; fault protection and live ADC integration remain pending.
 3. **Embedded DSP:** ESP32 ADC sampling and Goertzel-based frequency detection for binary demodulation. Planned.
 4. **User Interface:** OLED display, rotary encoder, and push buttons for configuration and system monitoring. Planned.
 5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter and receiver front-end measurements completed.
@@ -34,6 +33,7 @@ The system consists of five major subsystems:
 | ESP32 DevKit (ESP32-D0WD-V3) | Embedded control, SPI communication, and digital signal processing |
 | AD9833 | Direct Digital Synthesis and programmable analog waveform generation |
 | MCP6022 | Dual op-amp used for a buffered voltage reference and analog receiver amplification |
+| Resistors and ceramic capacitors | AC coupling, reference bias, low-pass filtering, and ADC signal conditioning |
 | MCP4131 | Planned programmable signal attenuation |
 | OLED Display | Planned system interface and status display |
 | Rotary Encoder | Planned parameter adjustment |
@@ -44,7 +44,7 @@ The system consists of five major subsystems:
 - [x] Milestone 0: Design initial ESP32–AD9833 transmitter schematic in KiCad
 - [x] Milestone 1: Develop ESP32 binary FSK transmitter firmware and complete initial software validation
 - [x] Milestone 2: Assemble transmitter hardware and demonstrate AD9833 waveform generation and FSK switching
-- [ ] Milestone 3: Design and test the analog receiver (analog front-end breadboard tests successful; ADC protection and interface validation pending)
+- [x] Milestone 3: Design and validate initial analog receiver and ADC signal-conditioning hardware (bench scope validation complete; fault protection remains open)
 - [ ] Milestone 4: Implement ESP32 ADC sampling
 - [ ] Milestone 5: Develop Goertzel-based FSK demodulation
 - [ ] Milestone 6: Implement message framing, synchronization, and data recovery
@@ -298,7 +298,8 @@ Precise timing, frequency-error measurements, signal quality, and receiver perfo
 
 ### Milestone 3 — MCP6022 Analog Receiver Design and Initial Testing
 
-**Status: In Progress — Analog Front-End Hardware Demonstrated**  
+**Status: Completed — Initial Analog Hardware Validation**
+
 **Test Date:** December 4, 2026
 
 Designed the analog receiver in KiCad and assembled its initial signal-conditioning stages on a breadboard. Measurements with the Digilent Analog Discovery 3 indicate that the circuit can shift, amplify, and filter the transmitter's 2 kHz and 4 kHz carriers while preserving their frequency transitions.
@@ -309,7 +310,7 @@ The implemented analog signal path is:
 
 `AD9833 OUT → AC coupling and 1.65 V bias → MCP6022 amplifier → RC low-pass filter → test point`
 
-The schematic also includes a proposed series-resistor connection to ESP32 ADC1 GPIO34, but **the ADC remained physically disconnected during these experiments**. ADC input protection and safe operating conditions have not yet been finalized.
+The breadboard implementation was extended with a VREF-referenced ADC amplitude divider, a 1 kΩ series resistor, and a 1 nF shunt capacitor. **GPIO34 remained physically disconnected during the analog FSK measurements described here.** The latest breadboard additions must be incorporated into and checked against the KiCad schematic. Fault protection and full power-sequencing safety validation remain open.
 
 The circuit uses the two op-amps in the MCP6022 for separate functions:
 
@@ -402,7 +403,39 @@ For this transition capture, WaveForms reported:
 
 Because the capture contains more than one carrier frequency, these statistics describe the overall acquisition rather than either carrier in isolation.
 
-#### 6. Validation Status and Remaining Work
+#### 6. ADC Signal Conditioning and Validation
+
+To improve the analog input range for the original ESP32 ADC, the breadboard receiver was extended beyond the initial low-pass filter:
+
+`FILTER_OUT → 10 kΩ → ADC_BIASED → 1 kΩ → ADC_IN → [future GPIO34]`
+
+A second 10 kΩ resistor connects `ADC_BIASED` to the buffered `VREF` (~1.65 V), rather than ground. A 1 nF capacitor connects `ADC_IN` to ground. This arrangement approximately halves the AC swing while retaining the DC midpoint; the 1 kΩ / 1 nF stage adds a nominal 159 kHz single-pole cutoff when considered in isolation. The preceding circuit's source impedance and loading affect the overall response.
+
+Measurements taken on December 4, 2026:
+
+| Location / Test | Average | Maximum | Minimum | Peak-to-peak |
+|---|---:|---:|---:|---:|
+| `FILTER_OUT` before ADC divider | 1.6739 V | 2.8496 V | 0.49505 V | 2.3545 V |
+| `ADC_IN` with 1 kΩ series resistor, before divider | 1.6489 V | 2.8234 V | 0.47259 V | 2.3508 V |
+| `ADC_BIASED` after adding 10 kΩ / 10 kΩ divider | 1.6874 V | 2.2319 V | 1.1164 V | 1.1155 V |
+| `ADC_IN` after adding 1 nF capacitor | 1.6520 V | 2.1805 V | 1.1239 V | 1.0565 V |
+| `ADC_IN` during final FSK transition capture | 1.6501 V | 2.1889 V | 1.1220 V | 1.0668 V |
+
+The divider reduced the measured peak-to-peak swing by approximately 53% between separate captures. Since the source switches between two carrier frequencies and measurements were not paired simultaneously, this is a *descriptive comparison*, not a calibrated stage-gain or attenuation measurement.
+
+![ADC-Conditioned Receiver FSK Switching](results/receiver_adc_conditioned_fsk.png)
+
+*Figure 5. ADC_IN oscilloscope capture showing a transition from approximately 4 kHz to 2 kHz after the full analog signal-conditioning chain. GPIO34 was not connected during the capture.*
+
+A preliminary startup observation did not reveal excursions above 3 V, but the startup edge was not captured reliably. Therefore, this does **not** establish the absence of short-duration transients or complete ADC fault protection. The resistor/capacitor network provides scaling, filtering, and some current limiting, not guaranteed overvoltage protection.
+
+#### 7. DC ADC Test and Measurement-Setup Investigation
+
+Before connecting live FSK to the ESP32 ADC, GPIO34 was temporarily connected through a 1 kΩ resistor to the MCP6022's buffered reference output (pin 1) as a known DC test signal. The ESP32 reported approximately 1.678–1.695 V using `analogReadMilliVolts()`, showing that basic GPIO34 ADC acquisition and serial reporting function. **This was a DC test only, not sampled FSK data or Milestone 4 completion.**
+
+Follow-up AD3 measurements identified a channel-dependent offset: even with both positive and negative scope inputs tied to the same ground point, one capture reported ~36.84 mV for C1 and ~29.17 mV for C2. A reliable independent calibration reference was not available, so no calibration correction was applied. This limits the precision of absolute DC comparisons and preliminary gain estimates. The measured FSK frequency transitions and general amplitude behavior remain useful qualitative evidence.
+
+#### 8. Validation Status and Remaining Work
 
 **Successfully demonstrated:**
 
@@ -410,25 +443,28 @@ Because the capture contains more than one carrier frequency, these statistics d
 - AC-coupled, biased amplification of the AD9833 analog signal.
 - An initial amplifier-gain estimate close to the designed gain of 4.
 - Filtered output at both 2 kHz and 4 kHz carrier frequencies.
-- Frequency transitions preserved at the receiver's filtered output.
+- Frequency transitions preserved at the receiver's filtered output and final `ADC_IN` test point.
+- VREF-referenced amplitude reduction and 1 nF ADC input conditioning measured on the breadboard.
+- A separate DC reference test confirmed basic ESP32 GPIO34 voltage reporting.
 
 **Not yet completed:**
 
-- Final ADC input protection and startup/transient safety evaluation.
-- Physical connection to ESP32 GPIO34 and ADC sampling.
+- Final ADC fault protection and conclusive startup/transient safety evaluation.
+- Live FSK connection to ESP32 GPIO34 and fixed-rate waveform sampling.
+- KiCad schematic update to reflect the final 10 kΩ / 10 kΩ divider and 1 nF ADC input capacitor.
 - Paired frequency-response and gain measurements, plus formal distortion testing.
 - Goertzel-based frequency detection and decoded binary-data verification.
 - Receiver bit-error-rate evaluation.
 
-**Milestone 3 remains in progress.** The initial analog front end is functioning in bench tests, but safe ADC integration and further validation are required before the receiver milestone is complete.
+**Milestone 3 is complete in scope as an initial physical analog receiver and ADC-conditioning demonstration.** This completion does not certify fault protection, precision characterization, or live ADC interfacing; those are tracked as follow-up interface work in Milestone 4.
 
 ---
 
-## Next Steps — ADC Interface and Digital Acquisition
+## Next Milestone — ESP32 ADC Interface and Digital Acquisition
 
 1. Review the measured receiver signal limits and verify behavior during power-up and frequency switching.
 2. Finalize the ADC input-protection design and confirm safe operation with the 3.3 V ESP32.
-3. Add and verify the receiver's final ADC interface wiring.
+3. Update the KiCad receiver schematic to match the latest tested ADC divider and shunt-capacitor wiring.
 4. Sample the conditioned waveform using ESP32 ADC1 on GPIO34.
 5. Develop and test Goertzel-based 2 kHz / 4 kHz detection and message synchronization.
 
@@ -455,4 +491,4 @@ The repository distinguishes between software verification, initial hardware dem
 
 All reported physical measurements are based on actual oscilloscope observations, with limitations documented where appropriate.
 
-Future development will focus on safe ADC integration, embedded signal processing, communication synchronization, and custom PCB implementation.
+Initial analog receiver hardware validation is complete. Future development will focus on ADC protection and live sampling, embedded signal processing, communication synchronization, and custom PCB implementation.
