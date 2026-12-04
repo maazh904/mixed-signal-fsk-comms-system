@@ -9,9 +9,11 @@ This project focuses on developing an ESP32-based mixed-signal communication sys
 
 The transmitter uses an ESP32 microcontroller to configure an AD9833 Direct Digital Synthesis (DDS) waveform generator through SPI, enabling programmable analog carrier frequencies for binary data transmission.
 
-**The initial physical FSK transmitter has been successfully demonstrated.** Oscilloscope measurements confirmed sine-wave generation at approximately 2 kHz and 4 kHz, along with frequency switching during binary transmission.
+**The physical FSK transmitter has been successfully demonstrated.** Oscilloscope measurements showed sine-wave generation at approximately 2 kHz and 4 kHz, along with frequency switching during binary transmission.
 
-The planned receiver will incorporate MCP6022-based analog signal conditioning, ESP32 ADC sampling, and digital signal processing using the Goertzel algorithm to detect transmitted frequencies and recover binary information.
+**The initial MCP6022 analog receiver front end has also been assembled and tested.** Bench measurements verified a buffered 1.65 V reference, approximately 4× amplification, and low-pass-filtered FSK transitions. ESP32 ADC acquisition and digital demodulation remain future work.
+
+The receiver uses MCP6022-based analog signal conditioning and will later incorporate ESP32 ADC sampling and Goertzel-based digital frequency detection to recover binary information.
 
 The system is being characterized using the Digilent Analog Discovery 3, with future testing focused on frequency accuracy, signal integrity, receiver performance, and bit-error rate (BER).
 
@@ -20,10 +22,10 @@ The system is being characterized using the Digilent Analog Discovery 3, with fu
 The system consists of five major subsystems:
 
 1. **FSK Transmitter:** ESP32-controlled AD9833 DDS module generating programmable analog carrier frequencies. Initial hardware demonstration completed.
-2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, biasing, and filtering. Planned.
+2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware demonstrated; ADC interface validation pending.
 3. **Embedded DSP:** ESP32 ADC sampling and Goertzel-based frequency detection for binary demodulation. Planned.
 4. **User Interface:** OLED display, rotary encoder, and push buttons for configuration and system monitoring. Planned.
-5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter measurements completed.
+5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter and receiver front-end measurements completed.
 
 ## Hardware Components
 
@@ -31,7 +33,7 @@ The system consists of five major subsystems:
 |---|---|
 | ESP32 DevKit (ESP32-D0WD-V3) | Embedded control, SPI communication, and digital signal processing |
 | AD9833 | Direct Digital Synthesis and programmable analog waveform generation |
-| MCP6022 | Planned analog receiver conditioning and amplification |
+| MCP6022 | Dual op-amp used for a buffered voltage reference and analog receiver amplification |
 | MCP4131 | Planned programmable signal attenuation |
 | OLED Display | Planned system interface and status display |
 | Rotary Encoder | Planned parameter adjustment |
@@ -42,7 +44,7 @@ The system consists of five major subsystems:
 - [x] Milestone 0: Design initial ESP32–AD9833 transmitter schematic in KiCad
 - [x] Milestone 1: Develop ESP32 binary FSK transmitter firmware and complete initial software validation
 - [x] Milestone 2: Assemble transmitter hardware and demonstrate AD9833 waveform generation and FSK switching
-- [ ] Milestone 3: Design and test the analog receiver
+- [ ] Milestone 3: Design and test the analog receiver (analog front-end breadboard tests successful; ADC protection and interface validation pending)
 - [ ] Milestone 4: Implement ESP32 ADC sampling
 - [ ] Milestone 5: Develop Goertzel-based FSK demodulation
 - [ ] Milestone 6: Implement message framing, synchronization, and data recovery
@@ -294,21 +296,143 @@ Precise timing, frequency-error measurements, signal quality, and receiver perfo
 
 ---
 
-## Next Milestone — Analog Receiver Design and Testing
+### Milestone 3 — MCP6022 Analog Receiver Design and Initial Testing
 
-The next development stage focuses on designing the analog front end needed to recover transmitted information.
+**Status: In Progress — Analog Front-End Hardware Demonstrated**  
+**Test Date:** December 4, 2026
 
-### Planned Tasks
+Designed the analog receiver in KiCad and assembled its initial signal-conditioning stages on a breadboard. Measurements with the Digilent Analog Discovery 3 indicate that the circuit can shift, amplify, and filter the transmitter's 2 kHz and 4 kHz carriers while preserving their frequency transitions.
 
-1. Define the receiver input voltage range and signal-conditioning requirements.
-2. Design an MCP6022-based analog conditioning circuit.
-3. Evaluate amplifier gain, DC biasing, and filtering requirements.
-4. Simulate the receiver circuit and verify its expected frequency response.
-5. Assemble and test the analog receiver on a breadboard.
-6. Measure receiver output using the Analog Discovery 3.
-7. Prepare the conditioned signal for ESP32 ADC sampling.
+#### 1. Receiver Architecture
 
-The receiver will eventually be integrated with Goertzel-based digital frequency detection to distinguish the two carrier frequencies.
+The implemented analog signal path is:
+
+`AD9833 OUT → AC coupling and 1.65 V bias → MCP6022 amplifier → RC low-pass filter → test point`
+
+The schematic also includes a proposed series-resistor connection to ESP32 ADC1 GPIO34, but **the ADC remained physically disconnected during these experiments**. ADC input protection and safe operating conditions have not yet been finalized.
+
+The circuit uses the two op-amps in the MCP6022 for separate functions:
+
+- **U3A:** Buffer the nominal 1.65 V reference from a pair of 10 kΩ resistors.
+- **U3B:** Non-inverting AC amplification around the buffered reference.
+
+The amplifier's nominal voltage gain is:
+
+$$
+A_v = 1 + \frac{R_f}{R_g} = 1 + \frac{30\,\text{k}\Omega}{10\,\text{k}\Omega} = 4
+$$
+
+A 100 nF coupling capacitor and a 100 kΩ bias resistor establish a high-pass cutoff of approximately 15.9 Hz, well below the two FSK carriers. A 2.2 kΩ resistor and 10 nF capacitor form a first-order low-pass filter with a nominal cutoff near 7.23 kHz.
+
+#### 2. Voltage Reference Validation
+
+The 3.3 V supply is divided using two 10 kΩ resistors and buffered by U3A.
+
+| Measurement | Theoretical | Observed |
+|---|---:|---:|
+| Buffered reference voltage | 1.6500 V | 1.6513 V |
+
+The measured reference was 1.3 mV above the nominal midpoint, a difference of approximately 0.079%. This comparison uses an ideal 3.3 V supply assumption; supply voltage and resistor tolerance were not independently characterized.
+
+#### 3. Transmitter Input and Amplifier Measurements
+
+A direct AD9833 output capture provided the following input measurements:
+
+| AD9833 Output Measurement | Value |
+|---|---:|
+| Peak-to-peak voltage | 0.61504 V |
+| Maximum voltage | 0.66138 V |
+| Minimum voltage | 0.046345 V |
+| Average voltage | 0.35337 V |
+
+The AC-coupling stage removes the input DC component, allowing the receiver signal to be centered near the buffered 1.65 V reference.
+
+With the amplifier connected, the oscilloscope measured:
+
+| MCP6022 Amplifier Output Measurement | Value |
+|---|---:|
+| Peak-to-peak voltage | 2.5374 V |
+| Maximum voltage | 2.9210 V |
+| Minimum voltage | 0.38364 V |
+| Average voltage | 1.6542 V |
+
+Comparing the separately captured input and output amplitudes gives a **preliminary** gain estimate:
+
+$$
+A_{v,\text{estimated}} = \frac{2.5374}{0.61504} \approx 4.13
+$$
+
+This is approximately 3.1% above the nominal gain of 4. The measurements were not simultaneous, so source variation, capture selection, and component tolerances may affect the ratio. A paired input/output measurement is needed for precise amplifier-gain characterization.
+
+#### 4. Low-Pass Filter Measurements
+
+The receiver includes a first-order RC low-pass filter:
+
+$$
+f_c = \frac{1}{2\pi RC} = \frac{1}{2\pi(2200)(10\times10^{-9})} \approx 7.23\,\text{kHz}
+$$
+
+The filtered output was measured separately during captures showing the two carrier frequencies:
+
+| Measurement | Approximately 2 kHz | Approximately 4 kHz |
+|---|---:|---:|
+| Peak-to-peak voltage | 2.3534 V | 2.1573 V |
+| Average voltage | 1.6703 V | 1.6731 V |
+| Maximum voltage | 2.8454 V | 2.7510 V |
+| Minimum voltage | 0.49197 V | 0.59376 V |
+
+The higher-frequency output exhibited a smaller amplitude, consistent with a low-pass response. These measurements do not independently establish the exact filter gain at each carrier; that requires contemporaneous measurements before and after the filter.
+
+#### 5. FSK Transition Validation
+
+A wider oscilloscope capture of the filtered receiver output showed a transition from widely spaced oscillations to more closely spaced oscillations, consistent with switching between approximately 2 kHz and 4 kHz. This demonstrates that the analog conditioning stages preserve visible frequency-shift information.
+
+![Analog Receiver FSK Frequency Switching](results/receiver_fsk_frequency_switching.png)
+
+*Figure 4. Digilent Analog Discovery 3 capture of the MCP6022 receiver output after the RC low-pass filter, showing an FSK carrier-frequency transition.*
+
+For this transition capture, WaveForms reported:
+
+| Measurement | Value |
+|---|---:|
+| Average | 1.6767 V |
+| Maximum | 2.8482 V |
+| Minimum | 0.50224 V |
+| Peak-to-peak | 2.3459 V |
+
+Because the capture contains more than one carrier frequency, these statistics describe the overall acquisition rather than either carrier in isolation.
+
+#### 6. Validation Status and Remaining Work
+
+**Successfully demonstrated:**
+
+- Buffered nominal 1.65 V reference on the physical MCP6022 circuit.
+- AC-coupled, biased amplification of the AD9833 analog signal.
+- An initial amplifier-gain estimate close to the designed gain of 4.
+- Filtered output at both 2 kHz and 4 kHz carrier frequencies.
+- Frequency transitions preserved at the receiver's filtered output.
+
+**Not yet completed:**
+
+- Final ADC input protection and startup/transient safety evaluation.
+- Physical connection to ESP32 GPIO34 and ADC sampling.
+- Paired frequency-response and gain measurements, plus formal distortion testing.
+- Goertzel-based frequency detection and decoded binary-data verification.
+- Receiver bit-error-rate evaluation.
+
+**Milestone 3 remains in progress.** The initial analog front end is functioning in bench tests, but safe ADC integration and further validation are required before the receiver milestone is complete.
+
+---
+
+## Next Steps — ADC Interface and Digital Acquisition
+
+1. Review the measured receiver signal limits and verify behavior during power-up and frequency switching.
+2. Finalize the ADC input-protection design and confirm safe operation with the 3.3 V ESP32.
+3. Add and verify the receiver's final ADC interface wiring.
+4. Sample the conditioned waveform using ESP32 ADC1 on GPIO34.
+5. Develop and test Goertzel-based 2 kHz / 4 kHz detection and message synchronization.
+
+A SPICE simulation remains optional; the current progress is supported by physical measurements and analytical circuit calculations.
 
 ## Planned System Validation
 
@@ -331,4 +455,4 @@ The repository distinguishes between software verification, initial hardware dem
 
 All reported physical measurements are based on actual oscilloscope observations, with limitations documented where appropriate.
 
-Future development will focus on the analog receiver, embedded signal processing, communication synchronization, and custom PCB implementation.
+Future development will focus on safe ADC integration, embedded signal processing, communication synchronization, and custom PCB implementation.
