@@ -6,7 +6,7 @@ I'm building a mixed-signal communication system that sends binary data by switc
 
 The transmitter uses an **ESP32** to control an **AD9833 direct digital synthesis (DDS) chip** over SPI. A second part of the circuit, built around an **MCP6022 dual op-amp**, biases, amplifies, and filters the signal before it reaches the ESP32's ADC. I use a **Digilent Analog Discovery 3** to check the waveforms and troubleshoot the hardware.
 
-So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. In a controlled test of steady carriers, the receiver correctly classified **200 out of 200 captures** (100 at each frequency). It doesn't yet recover an entire transmitted message—that's the next stage.
+So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. In a controlled steady-carrier test, the receiver correctly classified **200 out of 200 captures**. I then added framing and header-based synchronization. In a separate test, it recovered **100 out of 100 complete frames**, with **800 out of 800 payload bits** decoded correctly.
 
 ## How it works
 
@@ -32,7 +32,7 @@ ESP32 (SPI control) -> AD9833 (2 / 4 kHz FSK)
                   Goertzel (2 / 4 kHz)
                            |
                            v
-                   Bit 0 or Bit 1
+               Frame search + payload bits
 ```
 
 | Binary value | Carrier frequency |
@@ -40,7 +40,7 @@ ESP32 (SPI control) -> AD9833 (2 / 4 kHz FSK)
 | `0` | 2,000 Hz |
 | `1` | 4,000 Hz |
 
-The initial transmitter repeats `10110010` at a nominal **100 bits/s** (10 ms per bit). For now, the receiver has been validated by analyzing known, steady frequencies. Detecting frame starts and decoding all eight bits automatically are still in progress.
+The original transmitter repeats `10110010` at a nominal **100 bits/s** (10 ms per bit). The framed test adds an eight-bit preamble and eight-bit sync word ahead of that payload so the receiver can find a frame inside its ADC recording. This is currently a **shared-clock bench prototype**: the same ESP32 schedules the transmitter and receiver.
 
 ## Hardware
 
@@ -73,7 +73,7 @@ The transmitter and analog receiver currently share the ESP32's 3.3 V rail and c
 - [x] **Milestone 3:** Build and characterize the analog receiver and ADC conditioning (initial validation)
 - [x] **Milestone 4:** Capture both carriers using the ESP32 ADC (initial validation)
 - [x] **Milestone 5:** Implement Goertzel detection and test known carriers
-- [ ] **Milestone 6:** Add symbol synchronization, framing, and full message recovery
+- [x] **Milestone 6:** Demonstrate framing, signal-based frame search, and complete message recovery (shared-clock validation)
 - [ ] **Milestone 7:** Add programmable attenuation and user controls
 - [ ] **Milestone 8:** Design and validate a custom PCB
 
@@ -265,13 +265,54 @@ These results show that the detector works well when the frequency is stable and
 - [Full Goertzel validation notes](docs/goertzel_validation.md)
 - [Trial summary data](results/goertzel_trials_summary.csv)
 
+## Milestone 6 — Frame synchronization and message recovery
+
+**Initial validation: December 27, 2026**
+
+Detecting a steady 2 kHz or 4 kHz tone was one thing; decoding consecutive bits meant we had to work out where each symbol belonged. I started with a known-timing test, capturing 100 ADC samples from the middle of each 10 ms symbol and running Goertzel on the saved data. That first attempt recovered the transmitted `10110010` message with **8/8 bits correct**.
+
+Next, I added a simple frame format:
+
+| Field | Bit pattern | Length |
+|---|---|---:|
+| Preamble | `10101010` | 8 bits |
+| Sync word | `11010011` | 8 bits |
+| Payload | `10110010` | 8 bits |
+| **Full frame** | `101010101101001110110010` | **24 bits** |
+
+The ESP32 records 6,000 ADC samples over approximately 300 ms at a target sampling rate of 20 kS/s. The transmitter starts partway through that recording. Rather than passing the start index directly to the decoder, I search candidate positions and compare their 16 header bits to the known preamble and sync word. Each bit is identified using the difference between the two Goertzel powers, normalized to a score near **-1** for 2 kHz or **+1** for 4 kHz. This score describes which frequency dominates; it isn't a statistical probability.
+
+In the first header-search test, the algorithm found a matching frame near sample 590 and recovered the payload correctly (**8/8 bits**). I then ran a more useful reliability test: **100 full frames**, with the programmed transmission start delay varied between roughly 20 and 40 ms.
+
+### Repeated frame test results
+
+| Measurement | Result |
+|---|---:|
+| Frames transmitted | 100 |
+| Frames synchronized | 100 |
+| Correct payload frames | **100/100** |
+| Frame errors | **0** |
+| Payload bits decoded | **800** |
+| Payload bit errors | **0** |
+| Observed BER among synchronized frames | **0/800 = 0.000000** |
+| Minimum header synchronization score | 0.9998 |
+| Average header synchronization score | 1.0000 (rounded) |
+| Detected frame-start range | Samples 370–840 |
+| Total late ADC samples | 15 |
+| Maximum late samples in one capture | 15 |
+| Reported average sampling-rate range | 20,000.0–20,000.3 samples/s |
+
+I'm happy with this result because it shows the receiver can find the header and decode the payload even when the frame begins at different positions in the recording. However, **these are controlled shared-clock results**. The same ESP32 is still generating the transmit timing and sampling the received waveform, so I haven't tested independent clocks, asynchronous reception, or clock drift. The receiver also assumes a fixed symbol duration, and all 100 frames used the same payload. The 0/800 observed errors don't establish a zero underlying error probability.
+
+The detected start positions are coarse: the search takes 10-sample steps and the five-millisecond analysis windows can work for several nearby offsets. I also saw some late ADC samples, despite the average sample rate staying close to 20 kS/s. Those are useful areas for the next round of testing.
+
+- [Frame synchronization reliability firmware](firmware/frame_sync_reliability_test.ino)
+- [Frame synchronization validation notes](docs/frame_synchronization_validation.md)
+- [Frame test results CSV](results/frame_sync_reliability_summary.csv)
+
 ## What's next
 
-### Milestone 6 — Recovering an entire message
-
-The next goal is to decode the full `10110010` sequence while the transmitter is switching frequencies at 100 bits/s. That requires more than recognizing isolated carriers: the receiver needs to find the start of a message, align its sample windows with each 10 ms symbol, and deal with windows that overlap frequency transitions.
-
-After that, I'll test reliability with noise and attenuation, measure actual bit and message error rates, improve sampling timing, and work toward integrating the circuit onto a custom PCB.
+I'd like to push the receiver beyond the clean bench setup by testing different signal levels, bit rates, and interference conditions. Longer-term goals include better control over ADC sampling jitter, testing synchronization with independent timing sources, and moving the circuit from a breadboard onto a custom PCB.
 
 ## Notes on the results
 
