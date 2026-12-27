@@ -1,0 +1,3 @@
+carrier_hz,expected_bit,trials,correct,incorrect,observed_accuracy_percent,minimum_power_ratio,average_power_ratio,minimum_separation_db,min_reported_sample_rate_hz,max_reported_sample_rate_hz
+2000,0,100,100,0,100.0,7454.21,139705.02,38.72,20000,20006
+4000,1,100,100,0,100.0,44352.29,2345053.75,46.47,20000,20006
