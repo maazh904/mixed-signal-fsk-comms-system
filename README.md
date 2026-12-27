@@ -11,9 +11,9 @@ The transmitter uses an ESP32 microcontroller to configure an AD9833 Direct Digi
 
 **The physical FSK transmitter has been successfully demonstrated.** Oscilloscope measurements showed sine-wave generation at approximately 2 kHz and 4 kHz, along with frequency switching during binary transmission.
 
-**The initial MCP6022 analog receiver and ADC signal-conditioning stages have also been assembled and tested.** Bench measurements demonstrated a nominal 1.65 V reference, approximately 4× amplification, filtered 2 kHz / 4 kHz carriers, and preserved FSK transitions through the final ADC-conditioning network. Live ESP32 ADC acquisition of both known FSK carriers has now been demonstrated at an approximately 20 kS/s average rate; digital demodulation remains future work.
+**The initial MCP6022 analog receiver and ADC signal-conditioning stages have also been assembled and tested.** Bench measurements demonstrated a nominal 1.65 V reference, approximately 4× amplification, filtered 2 kHz / 4 kHz carriers, and preserved FSK transitions through the final ADC-conditioning network. Live ESP32 ADC acquisition and two-frequency Goertzel detection have now been demonstrated. In repeated steady-carrier testing, 100/100 captures at 2 kHz and 100/100 at 4 kHz were classified correctly. Continuous message recovery remains future work.
 
-The receiver uses MCP6022-based analog signal conditioning and will later incorporate ESP32 ADC sampling and Goertzel-based digital frequency detection to recover binary information.
+The receiver uses MCP6022-based analog conditioning, GPIO34 ADC sampling, and two-bin Goertzel detection to classify known 2 kHz and 4 kHz carriers. Frame synchronization and recovery of complete binary messages are not yet implemented.
 
 The system is being characterized using the Digilent Analog Discovery 3, with future testing focused on frequency accuracy, signal integrity, receiver performance, and bit-error rate (BER).
 
@@ -23,7 +23,7 @@ The system consists of five major subsystems:
 
 1. **FSK Transmitter:** ESP32-controlled AD9833 DDS module generating programmable analog carrier frequencies. Initial hardware demonstration completed.
 2. **Analog Receiver:** MCP6022-based signal conditioning, amplification, DC biasing, and RC low-pass filtering. Initial analog hardware validation completed; GPIO34 live ADC acquisition demonstrated, with final fault protection still open.
-3. **Embedded DSP:** ESP32 ADC sampling and Goertzel-based frequency detection for binary demodulation. Planned.
+3. **Embedded DSP:** ESP32 ADC sampling and Goertzel-based detection implemented and tested on known steady carriers. Message synchronization and live bitstream recovery pending.
 4. **User Interface:** OLED display, rotary encoder, and push buttons for configuration and system monitoring. Planned.
 5. **Hardware Validation:** Digilent Analog Discovery 3 for waveform acquisition, frequency measurements, and debugging. Initial transmitter, analog receiver, and live ADC acquisition measurements completed.
 
@@ -47,7 +47,7 @@ The system consists of five major subsystems:
 - [x] Milestone 2: Assemble transmitter hardware and demonstrate AD9833 waveform generation and FSK switching
 - [x] Milestone 3: Design and validate initial analog receiver and ADC signal-conditioning hardware (bench scope validation complete; fault protection remains open)
 - [x] Milestone 4: Demonstrate live ESP32 ADC acquisition of both 2 kHz and 4 kHz carriers (initial software-timed capture; jitter/protection refinements pending)
-- [ ] Milestone 5: Develop Goertzel-based FSK demodulation
+- [x] Milestone 5: Implement and validate Goertzel detection for known steady 2 kHz and 4 kHz carriers (200/200 correct decisions; framing and transition tests pending)
 - [ ] Milestone 6: Implement message framing, synchronization, and data recovery
 - [ ] Milestone 7: Integrate programmable attenuation and user interface
 - [ ] Milestone 8: Design, fabricate, and validate a custom PCB
@@ -506,13 +506,71 @@ These estimates are derived from short periodic sample sequences and an average 
 
 ---
 
-## Next Milestone — Goertzel FSK Detection
+### Milestone 5 — Two-Frequency Goertzel Detection
 
-1. Restore and verify the original 2 kHz idle frequency after the controlled 4 kHz test.
-2. Implement Goertzel energy estimation for the 2 kHz and 4 kHz carriers using sampled blocks.
-3. Verify decisions against both known carrier frequencies before attempting message recovery.
-4. Characterize per-sample timing variability and improve acquisition with more robust timing if needed.
-5. Complete the outstanding ADC fault-protection and power-sequencing evaluation before considering the interface final.
+**Status: Completed — Initial Steady-Carrier Detection Validation (December 27, 2026)**
+
+Implemented two Goertzel detectors in ESP32 firmware, using 200-sample ADC blocks collected on GPIO34 at a target sampling rate of 20 kS/s. Each capture is DC-centered using its sample mean. The detector compares power at 2 kHz and 4 kHz and classifies the larger-power carrier as binary 0 or 1, respectively.
+
+The Goertzel recurrence and unnormalized power are:
+
+$$
+s[n] = y[n] + 2\cos(\omega_k)s[n-1] - s[n-2], \qquad \omega_k=\frac{2\pi f_k}{f_s}
+$$
+
+$$
+P_k = s[N-1]^2 + s[N-2]^2 - 2\cos(\omega_k)s[N-1]s[N-2].
+$$
+
+The reported power is an algorithmic frequency-bin metric in squared ADC-count units, not calibrated electrical power in watts.
+
+#### 1. Single-capture carrier checks
+
+| Nominal carrier | Measured average rate | 2 kHz power | 4 kHz power | Decision |
+|---|---:|---:|---:|---|
+| 2 kHz | 20,006 samples/s | 3,780,362,240 | 2,012,423.25 | Binary 0 (correct) |
+| 4 kHz | 20,004 samples/s | 1,488,453.37 | 2,750,622,720 | Binary 1 (correct) |
+
+These single captures established that each known carrier generated a much larger response in its matching Goertzel detector.
+
+#### 2. Repeated steady-carrier validation
+
+A dedicated firmware test selected each frequency in turn, allowed 20 ms settling, then acquired **100 separate 200-sample blocks** per carrier. Each block was classified independently. The nominal frequency was selected and known to the firmware for the test; no message synchronization was required.
+
+| Metric | 2 kHz (bit 0) | 4 kHz (bit 1) |
+|---|---:|---:|
+| Trials | 100 | 100 |
+| Correct | 100 | 100 |
+| Incorrect | 0 | 0 |
+| Observed classification accuracy | **100.00%** | **100.00%** |
+| Minimum expected/other power ratio | 7,454.21 | 44,352.29 |
+| Average expected/other power ratio | 139,705.02 | 2,345,053.75 |
+| Reported average sampling rate range | 20,000–20,006 samples/s | 20,000–20,006 samples/s |
+
+**Combined observed accuracy: 200/200 = 100%**, within these controlled, steady-carrier trials. The minimum reported frequency-separation ratios correspond to approximately **38.72 dB** (2 kHz) and **46.47 dB** (4 kHz), calculated as $10\log_{10}(P_{\mathrm{expected}}/P_{\mathrm{other}})$.
+
+These results are not bit-error-rate (BER) measurements, do not establish 100% reliability under untested conditions, and do not establish timing-jitter performance. Very large average power ratios are sensitive to near-zero power in the nonmatching detector; minimum ratios provide a more conservative observed separation metric.
+
+**Firmware:** [Goertzel reliability test](firmware/goertzel_reliability_test.ino)  
+**Detailed results:** [Milestone 5 Goertzel Validation](docs/goertzel_validation.md)  
+**Summary data:** [Goertzel trial summary CSV](results/goertzel_trials_summary.csv)
+
+#### 3. Remaining work
+
+- Detect and decode symbols during live 100-bit/s FSK transitions, not only isolated steady carriers.
+- Implement symbol timing, synchronization, message framing, and recovery of `10110010` (Milestone 6).
+- Quantify performance under attenuation/noise and report true message/bit error rates after synchronization exists.
+- Measure per-sample jitter and improve timing robustness; finalize ADC fault protection and power-up checks.
+
+---
+
+## Next Milestone — Message Framing, Synchronization, and Data Recovery
+
+1. Retain 2 kHz as the default idle carrier after testing.
+2. Define a preamble or other frame-start detection method.
+3. Align sample windows with 10 ms symbol boundaries and handle transitions.
+4. Recover and verify the full `10110010` message in live operation.
+5. Characterize decoded-message and bit-error performance, and evaluate sampling timing and analog robustness.
 
 ## Planned System Validation
 
@@ -535,4 +593,4 @@ The repository distinguishes between software verification, initial hardware dem
 
 All reported physical measurements are based on actual oscilloscope observations, with limitations documented where appropriate.
 
-Initial analog receiver hardware validation and live acquisition of each known FSK carrier are complete. Future development will focus on ADC protection and hardware-timed sampling, embedded signal processing, communication synchronization, and custom PCB implementation.
+Initial analog receiver validation, ADC acquisition, and controlled two-frequency Goertzel detection are complete. Future work will focus on message synchronization and decoding, ADC protection and more robust sampling, quantitative receiver testing, and custom PCB implementation.
