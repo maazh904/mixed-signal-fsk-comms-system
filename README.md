@@ -381,8 +381,8 @@ The main takeaway for me was that I could improve the data rate substantially by
 - [Milestone 7 experimental notes](docs/milestone7_bit_rate_and_negative_controls.md)
 - [Milestone 7 measured summary](results/milestone7_test_summary.csv)
 - [No-frame control measurements](results/milestone7_negative_controls.csv)
-- [2,500-bit/s frame-recovery firmware](firmware/m7_high_speed_2500bps/m7_high_speed_2500bps.ino)
-- [No-frame control firmware](firmware/m7_no_frame_controls/m7_no_frame_controls.ino)
+- [2,500-bit/s frame-recovery firmware](firmware/m7_high_speed_2500bps.ino)
+- [No-frame control firmware](firmware/m7_no_frame_controls.ino)
 
 ## What's next
 
