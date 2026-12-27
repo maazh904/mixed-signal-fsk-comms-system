@@ -6,7 +6,7 @@ I'm building a mixed-signal communication system that sends binary data by switc
 
 The transmitter uses an **ESP32** to control an **AD9833 direct digital synthesis (DDS) chip** over SPI. A second part of the circuit, built around an **MCP6022 dual op-amp**, biases, amplifies, and filters the signal before it reaches the ESP32's ADC. I use a **Digilent Analog Discovery 3** to check the waveforms and troubleshoot the hardware.
 
-So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. In a controlled steady-carrier test, the receiver correctly classified **200 out of 200 captures**. I then added framing and header-based synchronization. In a separate test, it recovered **100 out of 100 complete frames**, with **800 out of 800 payload bits** decoded correctly.
+So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. In a controlled steady-carrier test, the receiver correctly classified **200 out of 200 captures**. I then added framing and header-based synchronization. In a separate test, it recovered **100 out of 100 complete frames**, with **800 out of 800 payload bits** decoded correctly. Most recently, I pushed the framed link up to **2,500 bits/s**, recovering another **100/100 frames** and rejecting **200/200 constant-carrier control captures** without a false frame detection.
 
 ## How it works
 
@@ -74,8 +74,9 @@ The transmitter and analog receiver currently share the ESP32's 3.3 V rail and c
 - [x] **Milestone 4:** Capture both carriers using the ESP32 ADC (initial validation)
 - [x] **Milestone 5:** Implement Goertzel detection and test known carriers
 - [x] **Milestone 6:** Demonstrate framing, signal-based frame search, and complete message recovery (shared-clock validation)
-- [ ] **Milestone 7:** Add programmable attenuation and user controls
-- [ ] **Milestone 8:** Design and validate a custom PCB
+- [x] **Milestone 7:** Characterize bit-rate performance, improve frame detection, and run constant-carrier negative controls
+- [ ] **Future work:** Test analog attenuation, interference, and independent clock timing; add user controls
+- [ ] **Future work:** Design and validate a custom PCB
 
 ## Milestone 0 — KiCad transmitter design
 
@@ -310,9 +311,82 @@ The detected start positions are coarse: the search takes 10-sample steps and th
 - [Frame synchronization validation notes](docs/frame_synchronization_validation.md)
 - [Frame test results CSV](results/frame_sync_reliability_summary.csv)
 
+## Milestone 7 — Bit-rate and synchronization testing
+
+**Bench tests: December 27, 2026**
+
+The receiver worked well at 100 bits/s, but I wanted to know how much faster it could go before it started making mistakes. I kept the 2 kHz and 4 kHz carriers, analog circuitry, and roughly 20 kS/s ADC capture rate the same, then increased the bit rate in stages.
+
+The initial tests were encouraging: I recovered **20/20 frames at every rate from 100 through 1,000 bits/s**, with no observed payload bit errors. At higher rates, though, the first version of the detector began failing. That ended up being a useful debugging exercise.
+
+### Bit-rate sweep
+
+| Rate | Frame recovery | Payload bit errors | Test conditions |
+|---|---:|---:|---|
+| 100 bps | 20/20 | 0/160 | Initial settings |
+| 125 bps | 20/20 | 0/160 | Initial settings |
+| 200 bps | 20/20 | 0/160 | Initial settings |
+| 250 bps | 20/20 | 0/160 | Initial settings |
+| 400 bps | 20/20 | 0/160 | Initial settings |
+| 500 bps | 20/20 | 0/160 | Initial settings |
+| 800 bps | 20/20 | 0/160 | Initial settings |
+| 1,000 bps | 20/20 | 0/160 | Initial settings |
+| 1,250 bps | 19/20 | 0/152 | Initial 10-sample sync search step |
+| 2,000 bps | 0/20 | N/A | Initial short detection window and sync search |
+| 2,500 bps | 0/20 | N/A | Initial short detection window and sync search |
+
+The failures at 2,000 and 2,500 bits/s were **synchronization failures**, so there were no decoded payload bits for those particular tests; BER was not measurable there. I didn't treat that as proof that the analog hardware couldn't go faster.
+
+### Debugging what was going wrong
+
+First, I changed the frame-start search from **10-sample steps** to **1-sample steps** (500 µs to 50 µs at 20 kS/s). That improved the 1,250 bits/s test to **20/20 correct frames**, but the two higher rates still had trouble.
+
+Next, I temporarily bypassed synchronization to separate timing problems from frequency detection. With the original *half-symbol* Goertzel windows, known-timing decoding gave **13/20 correct frames at 2,000 bits/s** (28 errors in 160 payload bits) and **0/20 at 2,500 bits/s** (80 errors in 160 bits). Many of the failing messages were decoded as `11111111` instead of `10110010`.
+
+I then increased the analysis window from **half a symbol to the full symbol**. With known timing, both rates improved to **20/20 correct frames**. Restoring the actual header search gave **20/20 at 2,000 bits/s** and **19/20 at 2,500 bits/s** with the original 0.65 acceptance threshold. The missed 2,500-bit/s frame had a score of 0.6483, just below that cutoff.
+
+I tested a slightly lower threshold of **0.60**, keeping the one-sample search resolution and full-symbol Goertzel windows. Both rates then returned **20/20 correct frames** in the short verification test.
+
+### Final 2,500-bit/s reliability test
+
+I ran **100 framed transmissions** at 2,500 bits/s, varying the programmed TX start delay within each capture. The receiver searched the 16-bit header and decoded the eight-bit payload from its selected frame start.
+
+| Measurement | Observed result |
+|---|---:|
+| Frames tested and recovered | **100/100** |
+| Payload bits decoded correctly | **800/800** |
+| Frame errors | **0** |
+| Observed payload BER (accepted frames) | **0/800 = 0.000000** |
+| Minimum synchronization score | 0.6473 |
+| Acceptance threshold | 0.60 |
+| ADC samples per bit / Goertzel window | 8 / 8 |
+| Total late ADC samples | 16 |
+| Reported average ADC sampling-rate range | 20,000.1–20,000.4 samples/s |
+
+That is **25× the original 100-bit/s rate**, with no observed errors in this controlled test. It's the highest rate I've validated so far, **not a measured maximum speed**. The same ESP32 still schedules both TX and RX, the payload is fixed, and the signal travels through a direct wired analog path.
+
+### Testing false frame detections
+
+Since I had lowered the synchronization threshold, I also tested whether the receiver would mistake an unframed constant carrier for a valid message. I captured **100 recordings at constant 2 kHz** and **100 at constant 4 kHz**, applying the same 2,500-bit/s header-search settings.
+
+| Control input | False detections | Highest header score | Average header score |
+|---|---:|---:|---:|
+| Constant 2 kHz | **0/100** | 0.0458 | -0.0036 |
+| Constant 4 kHz | **0/100** | 0.1519 | 0.1464 |
+
+Both stayed well below the **0.60** threshold. These controls show that the detector rejects *steady carriers*, not that it is immune to arbitrary interference, patterned FSK, or noise.
+
+The main takeaway for me was that I could improve the data rate substantially by investigating the DSP and frame-search assumptions before changing the circuit. The intermediate failed runs are included because they explain why I made those changes.
+
+- [Milestone 7 experimental notes](docs/milestone7_bit_rate_and_negative_controls.md)
+- [Milestone 7 measured summary](results/milestone7_test_summary.csv)
+- [No-frame control measurements](results/milestone7_negative_controls.csv)
+- [2,500-bit/s frame-recovery firmware](firmware/m7_high_speed_2500bps/m7_high_speed_2500bps.ino)
+- [No-frame control firmware](firmware/m7_no_frame_controls/m7_no_frame_controls.ino)
+
 ## What's next
 
-I'd like to push the receiver beyond the clean bench setup by testing different signal levels, bit rates, and interference conditions. Longer-term goals include better control over ADC sampling jitter, testing synchronization with independent timing sources, and moving the circuit from a breadboard onto a custom PCB.
+I want to characterize receiver sensitivity using controlled amplitude changes and interference, rather than only increasing bit rate. Longer-term work includes tighter ADC timing, independently timed TX/RX devices, programmable attenuation, user controls, and a custom PCB.
 
 ## Notes on the results
 
