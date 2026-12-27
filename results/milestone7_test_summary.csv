@@ -1,0 +1,22 @@
+test_phase,bit_rate_bps,frames_tested,correct_frames,payload_bits_decoded,payload_bit_errors,minimum_sync_score,notes
+initial_rate_sweep,100,20,20,160,0,0.9999,10 sample search; half-bit Goertzel
+initial_rate_sweep,125,20,20,160,0,1,10 sample search; half-bit Goertzel
+initial_rate_sweep,200,20,20,160,0,1,10 sample search; half-bit Goertzel
+initial_rate_sweep,250,20,20,160,0,1,10 sample search; half-bit Goertzel
+initial_rate_sweep,400,20,20,160,0,0.9414,10 sample search; half-bit Goertzel
+initial_rate_sweep,500,20,20,160,0,1,10 sample search; half-bit Goertzel
+initial_rate_sweep,800,20,20,160,0,0.9274,10 sample search; half-bit Goertzel
+initial_rate_sweep,1000,20,20,160,0,0.9821,10 sample search; half-bit Goertzel
+initial_rate_sweep,1250,20,19,152,0,0.6388,1 synchronization failure; 10-sample step
+initial_rate_sweep,2000,20,0,0,,0.0639,20 synchronization failures; BER N/A
+initial_rate_sweep,2500,20,0,0,,0.0777,20 synchronization failures; BER N/A
+fine_search,1250,20,20,160,0,0.7669,1-sample search step; half-bit window
+known_timing_half_window,2000,20,13,160,28,,header search bypassed; sync score N/A
+known_timing_half_window,2500,20,0,160,80,,header search bypassed; sync score N/A
+known_timing_full_window,2000,20,20,160,0,,header search bypassed; sync score N/A
+known_timing_full_window,2500,20,20,160,0,,header search bypassed; sync score N/A
+sync_full_window_threshold065,2000,20,20,160,0,0.9108,1-sample step; threshold 0.65
+sync_full_window_threshold065,2500,20,19,152,0,0.6483,1 synchronization failure; threshold 0.65
+sync_full_window_threshold060,2000,20,20,160,0,0.9109,1-sample step; threshold 0.60
+sync_full_window_threshold060,2500,20,20,160,0,0.6495,1-sample step; threshold 0.60
+final_reliability,2500,100,100,800,0,0.6473,1-sample step; full-symbol window; threshold 0.60
