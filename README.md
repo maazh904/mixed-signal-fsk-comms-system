@@ -13,7 +13,7 @@ So far, I've built and tested the transmitter and analog receiver, sampled both 
 
 I recorded a short demonstration of the breadboard modem, including the physical OLED controls, editing a custom eight-bit message, and displaying the recovered data after transmission.
 
-<!-- Add the recorded video here with GitHub's README editor. Drag the MP4 into the editor and commit the generated video link. No video is included in this documentation package. -->
+**[▶ Watch the FSK Modem Hardware Demonstration (Google Drive)](https://drive.google.com/file/d/14RHniHIrdz0zpAQRYTf1GC5UqrreQ_kE/view?usp=drive_link)**
 
 The latest firmware is [FSK_UI_Custom_Message.ino](firmware/FSK_UI_Custom_Message.ino). It keeps the frame header fixed but lets me change the payload through the display.
 
