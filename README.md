@@ -6,12 +6,21 @@ I'm building a mixed-signal communication system that sends binary data by switc
 
 The transmitter uses an **ESP32** to control an **AD9833 direct digital synthesis (DDS) chip** over SPI. A second part of the circuit, built around an **MCP6022 dual op-amp**, biases, amplifies, and filters the signal before it reaches the ESP32's ADC. I use a **Digilent Analog Discovery 3** to check the waveforms and troubleshoot the hardware.
 
-So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. In a controlled steady-carrier test, the receiver correctly classified **200 out of 200 captures**. I then added framing and header-based synchronization. In a separate test, it recovered **100 out of 100 complete frames**, with **800 out of 800 payload bits** decoded correctly. Most recently, I pushed the framed link up to **2,500 bits/s**, recovering another **100/100 frames** and rejecting **200/200 constant-carrier control captures** without a false frame detection.
+So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. A controlled steady-carrier test produced **200/200 correct classifications**. With framed transmissions, the receiver recovered **100/100 frames (800/800 payload bits)** at 2,500 bits/s and rejected **200/200 constant-carrier control captures** without a false frame detection. I've also added a **0.96-inch OLED with four physical buttons**: I can now choose an eight-bit message, transmit it through the analog signal chain, and see the independently decoded bits on the display. That interactive feature has been demonstrated on the breadboard; it hasn't yet undergone the same 100-frame reliability test with many different payloads.
+
+
+## Hardware demonstration
+
+I recorded a short demonstration of the breadboard modem, including the physical OLED controls, editing a custom eight-bit message, and displaying the recovered data after transmission.
+
+<!-- Add the recorded video here with GitHub's README editor. Drag the MP4 into the editor and commit the generated video link. No video is included in this documentation package. -->
+
+The latest firmware is [FSK_UI_Custom_Message.ino](firmware/FSK_UI_Custom_Message.ino). It keeps the frame header fixed but lets me change the payload through the display.
 
 ## How it works
 
 ```text
-ESP32 (SPI control) -> AD9833 (2 / 4 kHz FSK)
+ESP32 (button-controlled TX) -> AD9833 (2 / 4 kHz FSK)
                            |
                            v
                   AC coupling + 1.65 V bias
@@ -33,6 +42,9 @@ ESP32 (SPI control) -> AD9833 (2 / 4 kHz FSK)
                            |
                            v
                Frame search + payload bits
+                           |
+                           v
+                 OLED result display
 ```
 
 | Binary value | Carrier frequency |
@@ -40,7 +52,9 @@ ESP32 (SPI control) -> AD9833 (2 / 4 kHz FSK)
 | `0` | 2,000 Hz |
 | `1` | 4,000 Hz |
 
-The original transmitter repeats `10110010` at a nominal **100 bits/s** (10 ms per bit). The framed test adds an eight-bit preamble and eight-bit sync word ahead of that payload so the receiver can find a frame inside its ADC recording. This is currently a **shared-clock bench prototype**: the same ESP32 schedules the transmitter and receiver.
+The original transmitter repeated `10110010` at **100 bits/s** (10 ms per bit). Later firmware added an eight-bit preamble and an eight-bit sync word, ahead of the eight-bit payload, so the receiver could search for the start of a frame. The latest version lets me change those **eight payload bits using four physical buttons** and choose a bit rate through the OLED. The receiver still determines each bit from the ADC waveform; the selected message is only used afterward to check the result.
+
+This is currently a **shared-clock wired-loopback prototype**: the same ESP32 schedules the transmitter and receiver. It is not yet a two-device asynchronous communication link.
 
 ## Hardware
 
@@ -52,7 +66,8 @@ The original transmitter repeats `10110010` at a nominal **100 bits/s** (10 ms p
 | Resistors and ceramic capacitors | Provide biasing, AC coupling, filtering, and ADC input conditioning |
 | Digilent Analog Discovery 3 | Oscilloscope measurements and hardware debugging |
 | MCP4131 | Planned programmable attenuation |
-| OLED and rotary encoder | Planned controls and status display |
+| 0.96-inch I²C OLED with four onboard push-buttons | Physical menu, bit-rate selection, custom 8-bit payload editor, TX/RX results |
+| Rotary encoder | Optional future control; not required for the current interface |
 
 ### Main connections
 
@@ -62,6 +77,9 @@ The original transmitter repeats `10110010` at a nominal **100 bits/s** (10 ms p
 | AD9833 SCLK | GPIO18 |
 | AD9833 FSYNC | GPIO5 |
 | Conditioned receiver output (`ADC_IN`) | GPIO34 |
+| OLED SDA / SCL | GPIO21 / GPIO22 |
+| OLED K1 / K2 | GPIO32 / GPIO33 |
+| OLED K3 / K4 | GPIO25 / GPIO26 |
 
 The transmitter and analog receiver currently share the ESP32's 3.3 V rail and common ground. The hardware is still a breadboard prototype; ADC fault protection and power-up behavior need further verification before the design is treated as PCB-ready.
 
@@ -75,7 +93,8 @@ The transmitter and analog receiver currently share the ESP32's 3.3 V rail and c
 - [x] **Milestone 5:** Implement Goertzel detection and test known carriers
 - [x] **Milestone 6:** Demonstrate framing, signal-based frame search, and complete message recovery (shared-clock validation)
 - [x] **Milestone 7:** Characterize bit-rate performance, improve frame detection, and run constant-carrier negative controls
-- [ ] **Future work:** Test analog attenuation, interference, and independent clock timing; add user controls
+- [x] **Milestone 8:** Integrate a physical OLED/buttons UI and demonstrate user-selected eight-bit messages
+- [ ] **Future work:** Test analog attenuation, interference, and independent clock timing; characterize custom payload reliability
 - [ ] **Future work:** Design and validate a custom PCB
 
 ## Milestone 0 — KiCad transmitter design
@@ -384,9 +403,45 @@ The main takeaway for me was that I could improve the data rate substantially by
 - [2,500-bit/s frame-recovery firmware](firmware/m7_high_speed_2500bps.ino)
 - [No-frame control firmware](firmware/m7_no_frame_controls.ino)
 
+## Milestone 8 — Physical interface and custom message selection
+
+**Breadboard demonstration: December 27, 2026**
+
+I wanted the modem to be usable without typing commands into Serial Monitor, so I added a **0.96-inch 128×64 OLED module with four onboard push-buttons**. The ESP32 is already connected off-board using jumper wires, so I kept the analog receiver and AD9833 wiring intact and connected the screen and buttons to spare GPIOs.
+
+The interface runs on the same ESP32 that controls the AD9833 and reads the ADC. The display uses I²C, while the buttons are ordinary GPIO inputs with internal pull-ups and software debouncing.
+
+### Wiring
+
+| Module signal | ESP32 GPIO | Role |
+|---|---:|---|
+| OLED VCC / GND | 3V3 / GND | Supply and common ground |
+| SDA / SCL | 21 / 22 | I²C data / clock |
+| K1 | 32 | Menu up / set bit to `1` |
+| K2 | 33 | Menu down / set bit to `0` |
+| K3 | 25 | Select / next bit / save |
+| K4 | 26 | Back / previous bit / cancel |
+
+### What the interface can do
+
+The menu includes **System Status**, **Bit Rate**, **Edit Message**, **Send Message**, and **RX Results**. In the editor, I select each of the eight payload bits with the buttons and save the new message. Choosing **Send Message** starts a real FSK transmission and receiver capture, then shows the transmitted bits, received bits, number of correct bits, and synchronization score on the OLED.
+
+The 24-bit frame still uses the same header: preamble `10101010`, sync word `11010011`, followed by whichever eight-bit payload I select. The receiver searches for the header in the captured ADC waveform and uses the relative 2 kHz and 4 kHz Goertzel powers to decode the payload. It does **not** copy the user-selected payload into the RX result.
+
+The firmware shows a busy screen before capture and updates the OLED only after recording and decoding. This avoids I²C display transfers during the time-sensitive 20 kS/s ADC acquisition. The buttons are also polled between captures rather than during the critical timing loop.
+
+### Validation and limits
+
+The OLED menu, all four buttons, selectable bit rate, physical message editor, and transmit/receive workflow have been tested on the assembled breadboard. The custom-message feature successfully recovered a user-chosen payload in the initial demonstration.
+
+The earlier **100/100 frame result at 2,500 bits/s** and **200/200 negative-control rejections** belong to Milestone 7's controlled firmware tests, not a separate 100-trial test of this latest interactive firmware. I haven't yet measured error rates across arbitrary payload patterns or tested independently clocked transmitter/receiver devices. The design is still a wired loopback prototype, not a wireless modem.
+
+- [Integrated physical-UI firmware](firmware/FSK_UI_Custom_Message.ino)
+- [Physical UI wiring and behavior](docs/physical_ui_integration.md)
+
 ## What's next
 
-I want to characterize receiver sensitivity using controlled amplitude changes and interference, rather than only increasing bit rate. Longer-term work includes tighter ADC timing, independently timed TX/RX devices, programmable attenuation, user controls, and a custom PCB.
+I want to characterize receiver sensitivity using controlled amplitude changes and interference, then test a range of user-selected payload patterns. Longer-term work includes tighter ADC timing, independently timed TX/RX devices, programmable attenuation, and a custom PCB with a neater physical interface.
 
 ## Notes on the results
 
