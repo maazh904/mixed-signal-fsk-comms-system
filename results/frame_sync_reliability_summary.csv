@@ -1,0 +1,18 @@
+metric,value,unit,notes
+frames_tested,100,frames,Variable programmed TX delay
+frames_synchronized,100,frames,Header-based search
+correct_frames,100,frames,Payload correct and synchronized
+frame_errors,0,frames,Includes failed sync or payload mismatch
+frame_success_rate,100.00,percent,Observed
+frame_error_rate,0.00,percent,Observed
+payload_bits_decoded,800,bits,8 payload bits times 100 frames
+payload_bit_errors,0,bits,Among synchronized frames
+ber_synchronized_frames,0.000000,ratio,0 divided by 800
+minimum_sync_score,0.9998,normalized_score,Not probability
+average_sync_score,1.0000,normalized_score,Serial output rounded
+minimum_detected_start,370,samples,Not necessarily exact onset
+maximum_detected_start,840,samples,Not necessarily exact onset
+total_late_samples,15,samples,Lateness threshold greater than 50 us
+max_late_samples_single_frame,15,samples,Among 100 captures
+min_reported_average_sample_rate,20000.0,samples_per_second,Block average
+max_reported_average_sample_rate,20000.3,samples_per_second,Block average
