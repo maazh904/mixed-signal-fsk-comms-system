@@ -8,11 +8,17 @@ The latest milestone is a **working wired link between two independently running
 
 Earlier, the **single-ESP32 shared-clock loopback** passed a controlled **100/100-frame, 800/800-payload-bit** test at 2,500 bit/s, and **200 constant-carrier negative controls** produced no false frame detections. Those measurements apply to that earlier test setup, **not** the newer independent-device link. The independent link has so far been verified at 100 bit/s.
 
-## Hardware demonstration
+## Hardware demonstrations
 
-[▶ Watch the original breadboard modem and OLED demonstration (Google Drive)](https://drive.google.com/file/d/14RHniHIrdz0zpAQRYTf1GC5UqrreQ_kE/view?usp=drive_link)
+**Independent two-ESP32 communication (Milestone 10)**  
+[Watch the two-ESP32 FSK modem demonstration (Google Drive)](https://drive.google.com/file/d/12_x4cocOeon3KuOtr3296hyONS4Nrmg8/view?usp=sharing)
 
-This video shows the earlier **single-ESP32 OLED-controlled loopback** with user-selected binary messages. The two-ESP32 receiver was built and tested afterward; **the video should not be interpreted as showing independent-controller reception**.
+This is the newer setup, with one ESP32 handling the OLED and AD9833 transmitter and a separate ESP32 decoding the conditioned analog signal.
+
+**Original OLED-controlled prototype (Milestone 8)**  
+[Watch the original breadboard modem demonstration (Google Drive)](https://drive.google.com/file/d/14RHniHIrdz0zpAQRYTf1GC5UqrreQ_kE/view?usp=drive_link)
+
+This earlier video shows the single-ESP32 OLED-controlled loopback with user-selected binary messages, before the independent receiver was added.
 
 The currently tested two-board firmware is [FSK_UI_Text_Messages.ino](firmware/FSK_UI_Text_Messages.ino) on ESP32 #1 and [FSK_RX_Text_CRC_Test.ino](firmware/FSK_RX_Text_CRC_Test.ino) on ESP32 #2. The previous physical-UI firmware, [FSK_UI_Custom_Message.ino](firmware/FSK_UI_Custom_Message.ino), is retained as an earlier milestone.
 
@@ -448,35 +454,25 @@ This milestone introduced the packet format later reused by the second ESP32, bu
 - [ASCII/text editor transmitter firmware](firmware/FSK_UI_Text_Messages.ino)
 - [Text-packet format and implementation notes](docs/milestone9_ascii_text_messages.md)
 
-## Milestone 10 — Independent two-ESP32 wired FSK communication
+## Milestone 10 — Two ESP32s communicating independently
 
-**Hardware validation: December 27, 2026**
+**Tested: December 27, 2026**
 
-I moved the analog receiver's conditioned ADC signal from the original ESP32 GPIO34 to **GPIO34 of a second ESP32**. The devices share a common ground but have their own USB power and clocks. The first ESP32 retains the OLED/buttons and AD9833 transmitter. The second continually samples the MCP6022-conditioned analog signal and independently searches for the 16-bit packet header before decoding type, length, payload, and CRC-8.
+After getting text messages working on one ESP32, I wanted to find out whether the system would still work if the transmitter and receiver had separate clocks. The original ESP32 already knew when it was sending each bit; a separate receiver wouldn't have that advantage.
 
-I tested the link incrementally at **100 bit/s** with **20,000 ADC samples/s** on the receiver:
+I kept the OLED, buttons, AD9833 and analog circuit on the first ESP32, then moved the MCP6022-conditioned output to GPIO34 on a second ESP32. The boards share ground, but there's no digital timing or synchronization wire between them. The second ESP32 continuously samples the signal, looks for the packet header, and decodes the text using Goertzel frequency detection and CRC-8.
 
-| Test | Observed result |
-|---|---|
-| Analog path on ESP32 #2 | ADC min roughly 1,105–1,136 counts, max 2,480–2,490, average ~1,797; no 0/4095 clipping observed in supplied readings |
-| Frequency detection | Idle carrier identified as 2 kHz; both 2 kHz and 4 kHz classified during a transmission |
-| Header detection (after duplicate-reporting bug fix) | Two button presses produced two distinct 16/16 header matches; scores 0.979 and 0.980 |
-| ASCII packet #1 | `HELLO`, length 5, header score 1.000, CRC received/calculated `0x5B`/`0x5B`: **PASS** |
-| ASCII packet #2 | User-edited text decoded as `FDKKM`, length 5, header score 1.000, CRC `0x6C`/`0x6C`: **PASS** |
-| Binary message | `10110010` recovered with matching CRC `0x52` in a later displayed result |
-| Packet diagnostics in the two-text-packet log | 2 CRC passes, 0 CRC failures, 0 ring-buffer overruns |
+I worked up to full messages gradually. First I verified the ADC signal was getting through, then confirmed the receiver could distinguish the idle 2 kHz carrier from the 4 kHz carrier during transmission. After fixing a bug that caused one header to be reported repeatedly, **two button presses produced two distinct 16/16 header matches**, with scores of 0.979 and 0.980.
 
-These are **functional demonstrations of a separate transmitter and receiver**, not a formal packet-error-rate or BER measurement. The earlier 2,500-bit/s result was measured with the original shared-clock firmware and should not be applied to this two-ESP32 setup. The receiver currently expects 100 bit/s; other speeds require further implementation and testing.
+The full text test worked at **100 bps**. The receiver decoded `HELLO` with matching CRC values of `0x5B`, then recovered a different text payload, `FDKKM`, with matching CRC values of `0x6C`. That run showed **2 CRC passes, 0 CRC failures and 0 buffer overruns**. I also tested the binary mode and recovered `10110010` with a matching CRC of `0x52`.
 
-A previous synchronization-test sketch reported the same header repeatedly due to unsigned cursor arithmetic; that bookkeeping bug was corrected and two separate header events were subsequently verified. An unrelated intermittent garbled-character symptom appeared in the USB Serial Monitor, including with a simple counter-only sketch. The ESP32 counters continued without resetting; the cause has **not** been established, and this issue is tracked separately from the successful CRC results.
+This is a working **two-device wired analog link**, but it's not a measured zero-error-rate result. I've only tested the independent receiver at 100 bps so far; the earlier 2,500-bps tests were done with the single-controller setup. I also still need to tidy the transmitter's OLED display, which tries to show a local receive result even though its ADC wire has moved to the second board. Occasional garbled USB serial characters remain unexplained; they also appeared with a counter-only sketch, so I haven't attributed them to the FSK decoder.
 
-**Current display limitation:** ESP32 #1 still runs the legacy combined TX/RX user-interface sketch. Because its GPIO34 ADC wire has been moved to ESP32 #2, the original OLED may report a failed local RX test; that indication does **not** describe the second ESP32's reception. The authoritative receive results are ESP32 #2's Serial Monitor. A dedicated TX-only UI is future cleanup.
-
-- [Detailed Milestone 10 wiring, tests, and limitations](docs/milestone10_independent_esp32_link.md)
-- [Manual validation evidence](results/milestone10_manual_validation.csv)
-- [ESP32 #1 OLED transmitter firmware](firmware/FSK_UI_Text_Messages.ino)
-- [ESP32 #2 independent text/CRC receiver firmware](firmware/FSK_RX_Text_CRC_Test.ino)
-- [Power-down and restoration notes](docs/hardware_storage_and_restore.md)
+- [Milestone 10: wiring, testing and what I learned](docs/milestone10_independent_esp32_link.md)
+- [Manual validation results](results/milestone10_manual_validation.csv)
+- [ESP32 #1 transmitter firmware](firmware/FSK_UI_Text_Messages.ino)
+- [ESP32 #2 receiver firmware](firmware/FSK_RX_Text_CRC_Test.ino)
+- [Hardware storage and restoration notes](docs/hardware_storage_and_restore.md)
 
 ## What's next
 
