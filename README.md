@@ -1,87 +1,82 @@
 # Mixed-Signal FSK Communication System
 
-**Status:** In progress · November 2026–present
+**Status:** Working two-ESP32 wired communication prototype · November 2026–present
 
-I'm building a mixed-signal communication system that sends binary data by switching between two sine-wave frequencies. The goal is to design and test the entire signal chain: generate the analog signal, condition it with real circuitry, sample it with a microcontroller, and recover the transmitted bits in software.
+I'm building a mixed-signal communication system that turns digital messages into analog frequency-shift keyed (FSK) waveforms and reconstructs them with a separate receiver. An ESP32 controls an AD9833 DDS over SPI to transmit 2 kHz (`0`) and 4 kHz (`1`) sine-wave carriers. A breadboard MCP6022 analog front end conditions the signal before a second ESP32 samples it and uses Goertzel-based frequency detection, frame synchronization, ASCII decoding, and CRC-8 checking.
 
-The transmitter uses an **ESP32** to control an **AD9833 direct digital synthesis (DDS) chip** over SPI. A second part of the circuit, built around an **MCP6022 dual op-amp**, biases, amplifies, and filters the signal before it reaches the ESP32's ADC. I use a **Digilent Analog Discovery 3** to check the waveforms and troubleshoot the hardware.
+The latest milestone is a **working wired link between two independently running ESP32s**. The first has an OLED and buttons for selecting text or binary messages. The second receives only the conditioned analog waveform on GPIO34, then reports decoded packets through its USB Serial Monitor. At **100 bit/s**, I observed successful reception of `HELLO` and a second user-edited five-character text payload, both with matching CRC-8 checksums. I also demonstrated binary packet reception. This is initial functional validation, **not** a measured BER or long-run reliability claim.
 
-So far, I've built and tested the transmitter and analog receiver, sampled both carriers at around **20 kS/s**, and implemented **Goertzel-based frequency detection**. A controlled steady-carrier test produced **200/200 correct classifications**. With framed transmissions, the receiver recovered **100/100 frames (800/800 payload bits)** at 2,500 bits/s and rejected **200/200 constant-carrier control captures** without a false frame detection. I've also added a **0.96-inch OLED with four physical buttons**: I can now choose an eight-bit message, transmit it through the analog signal chain, and see the independently decoded bits on the display. That interactive feature has been demonstrated on the breadboard; it hasn't yet undergone the same 100-frame reliability test with many different payloads.
-
+Earlier, the **single-ESP32 shared-clock loopback** passed a controlled **100/100-frame, 800/800-payload-bit** test at 2,500 bit/s, and **200 constant-carrier negative controls** produced no false frame detections. Those measurements apply to that earlier test setup, **not** the newer independent-device link. The independent link has so far been verified at 100 bit/s.
 
 ## Hardware demonstration
 
-I recorded a short demonstration of the breadboard modem, including the physical OLED controls, editing a custom eight-bit message, and displaying the recovered data after transmission.
+[▶ Watch the original breadboard modem and OLED demonstration (Google Drive)](https://drive.google.com/file/d/14RHniHIrdz0zpAQRYTf1GC5UqrreQ_kE/view?usp=drive_link)
 
-**[▶ Watch the FSK Modem Hardware Demonstration (Google Drive)](https://drive.google.com/file/d/14RHniHIrdz0zpAQRYTf1GC5UqrreQ_kE/view?usp=drive_link)**
+This video shows the earlier **single-ESP32 OLED-controlled loopback** with user-selected binary messages. The two-ESP32 receiver was built and tested afterward; **the video should not be interpreted as showing independent-controller reception**.
 
-The latest firmware is [FSK_UI_Custom_Message.ino](firmware/FSK_UI_Custom_Message.ino). It keeps the frame header fixed but lets me change the payload through the display.
+The currently tested two-board firmware is [FSK_UI_Text_Messages.ino](firmware/FSK_UI_Text_Messages.ino) on ESP32 #1 and [FSK_RX_Text_CRC_Test.ino](firmware/FSK_RX_Text_CRC_Test.ino) on ESP32 #2. The previous physical-UI firmware, [FSK_UI_Custom_Message.ino](firmware/FSK_UI_Custom_Message.ino), is retained as an earlier milestone.
 
 ## How it works
 
 ```text
-ESP32 (button-controlled TX) -> AD9833 (2 / 4 kHz FSK)
-                           |
-                           v
-                  AC coupling + 1.65 V bias
-                           |
-                           v
-                  MCP6022 amplifier (~4x)
-                           |
-                           v
-                  RC low-pass filter
-                           |
-                           v
-                  ADC level conditioning
-                           |
-                           v
-                  ESP32 GPIO34 (ADC)
-                           |
-                           v
-                  Goertzel (2 / 4 kHz)
-                           |
-                           v
-               Frame search + payload bits
-                           |
-                           v
-                 OLED result display
+ESP32 #1: OLED + four buttons + ASCII/packet encoder
+                        |
+                  SPI control
+                        v
+            AD9833 DDS (2 / 4 kHz FSK)
+                        |
+               Wired analog signal
+                        v
+       AC coupling + bias + MCP6022 amplifier
+                        |
+              Low-pass / ADC scaling
+                        v
+             ESP32 #2 GPIO34 (ADC)
+                        |
+         ~20 kS/s samples in ring buffer
+                        |
+             Goertzel (2 / 4 kHz)
+                        |
+      Header search + type + length + payload
+                        |
+               CRC-8 verification
+                        v
+           ESP32 #2 USB Serial Monitor
 ```
 
-| Binary value | Carrier frequency |
+| Digital bit | Transmitted analog frequency |
 |---|---:|
 | `0` | 2,000 Hz |
 | `1` | 4,000 Hz |
 
-The original transmitter repeated `10110010` at **100 bits/s** (10 ms per bit). Later firmware added an eight-bit preamble and an eight-bit sync word, ahead of the eight-bit payload, so the receiver could search for the start of a frame. The latest version lets me change those **eight payload bits using four physical buttons** and choose a bit rate through the OLED. The receiver still determines each bit from the ADC waveform; the selected message is only used afterward to check the result.
+The current packet format is **16-bit header** (`10101010` preamble + `11010011` sync), **8-bit type**, **8-bit payload length**, **1–8 payload bytes**, and **8-bit CRC-8**. Type `T` carries ASCII text (uppercase letters, digits, spaces); type `B` carries one byte displayed as eight binary digits. The CRC is computed over the type, length, and payload—not the header. The receiver derives the bits from measured analog frequency content and finds the header on its own; the boards have no shared trigger or bit clock.
 
-This is currently a **shared-clock wired-loopback prototype**: the same ESP32 schedules the transmitter and receiver. It is not yet a two-device asynchronous communication link.
+The link is **wired analog**, not radio/wireless. The two ESP32s use separate processor clocks and USB power connections, with a common circuit ground.
 
 ## Hardware
 
-| Part | What it does |
+| Part | Role |
 |---|---|
-| ESP32 DevKit (ESP32-D0WD-V3) | Controls the DDS, samples the ADC, and runs the detector |
-| AD9833 | Generates the two sine-wave carriers |
-| MCP6022 | Buffers the reference voltage and amplifies the received waveform |
-| Resistors and ceramic capacitors | Provide biasing, AC coupling, filtering, and ADC input conditioning |
-| Digilent Analog Discovery 3 | Oscilloscope measurements and hardware debugging |
-| MCP4131 | Planned programmable attenuation |
-| 0.96-inch I²C OLED with four onboard push-buttons | Physical menu, bit-rate selection, custom 8-bit payload editor, TX/RX results |
-| Rotary encoder | Optional future control; not required for the current interface |
+| ESP32 #1 (transmitter) | OLED/button UI, message packet building, AD9833 frequency selection over SPI |
+| ESP32 #2 (receiver) | Independent ADC sampling, Goertzel, header search, packet decoding, CRC-8, serial diagnostics |
+| AD9833 DDS module | Generates 2 kHz / 4 kHz analog FSK carriers |
+| MCP6022 dual op-amp + passive components | Analog bias, amplification, filtering, ADC-level conditioning |
+| 0.96-inch 128×64 I²C OLED with four buttons | Message entry and transmitter controls (ESP32 #1 only) |
+| Digilent Analog Discovery 3 | Earlier waveform measurement and hardware debugging |
+| MCP4131 | Previously used for programmable filter work; additional link/attenuation studies remain future work |
 
-### Main connections
+### Main connections in the current two-board setup
 
-| Signal | ESP32 pin |
+| Connection | Pin / detail |
 |---|---|
-| AD9833 SDATA | GPIO23 |
-| AD9833 SCLK | GPIO18 |
-| AD9833 FSYNC | GPIO5 |
-| Conditioned receiver output (`ADC_IN`) | GPIO34 |
-| OLED SDA / SCL | GPIO21 / GPIO22 |
-| OLED K1 / K2 | GPIO32 / GPIO33 |
-| OLED K3 / K4 | GPIO25 / GPIO26 |
+| ESP32 #1 → AD9833 FSYNC / SCLK / SDATA | GPIO5 / GPIO18 / GPIO23 |
+| ESP32 #1 → OLED SDA / SCL | GPIO21 / GPIO22 |
+| ESP32 #1 → OLED K1 / K2 / K3 / K4 | GPIO32 / GPIO33 / GPIO25 / GPIO26 |
+| Conditioned MCP6022 analog output → ESP32 #2 ADC | GPIO34 **on ESP32 #2**, not ESP32 #1 |
+| ESP32 #2 ground | Same common ground as ESP32 #1 and analog circuit |
+| ESP32 #2 power | Own USB cable, **no 3.3 V tie between ESP32 boards** |
 
-The transmitter and analog receiver currently share the ESP32's 3.3 V rail and common ground. The hardware is still a breadboard prototype; ADC fault protection and power-up behavior need further verification before the design is treated as PCB-ready.
+The analog receiver remains powered from the existing circuit's 3.3 V rail. Both board ground references must be common, and the signal on the receiver ADC pin must remain within the ESP32's safe input range. The breadboard is a prototype; input protection, noise margins, and power behavior have not been exhaustively qualified.
 
 ## Progress
 
@@ -93,9 +88,12 @@ The transmitter and analog receiver currently share the ESP32's 3.3 V rail and c
 - [x] **Milestone 5:** Implement Goertzel detection and test known carriers
 - [x] **Milestone 6:** Demonstrate framing, signal-based frame search, and complete message recovery (shared-clock validation)
 - [x] **Milestone 7:** Characterize bit-rate performance, improve frame detection, and run constant-carrier negative controls
-- [x] **Milestone 8:** Integrate a physical OLED/buttons UI and demonstrate user-selected eight-bit messages
-- [ ] **Future work:** Test analog attenuation, interference, and independent clock timing; characterize custom payload reliability
-- [ ] **Future work:** Design and validate a custom PCB
+- [x] **Milestone 8:** Integrate an OLED/buttons UI and demonstrate user-selected eight-bit messages
+- [x] **Milestone 9:** Add user-editable 1–8-character ASCII text packets and CRC-8 (shared-clock demonstration)
+- [x] **Milestone 10:** Receive text and binary packets on a **second, independently running ESP32**, with CRC-8 validation at 100 bit/s
+- [ ] **Future work:** Test two-board error rates over repeated trials, higher bit rates, and varying payload patterns
+- [ ] **Future work:** Evaluate attenuation/noise tolerance and investigate intermittent USB Serial Monitor garbling
+- [ ] **Future work:** Cleanly separate TX-only OLED firmware and design a custom PCB
 
 ## Milestone 0 — KiCad transmitter design
 
@@ -439,9 +437,50 @@ The earlier **100/100 frame result at 2,500 bits/s** and **200/200 negative-cont
 - [Integrated physical-UI firmware](firmware/FSK_UI_Custom_Message.ino)
 - [Physical UI wiring and behavior](docs/physical_ui_integration.md)
 
+## Milestone 9 — User-editable ASCII text messages
+
+**Demonstrated: December 2026**
+
+I extended the OLED interface from an eight-bit binary editor to **1–8-character text entry**. The firmware converts uppercase text into ASCII bytes and adds a fixed frame header, a type byte (`T` for text or `B` for one binary byte), a payload-length byte, and a CRC-8 checksum (polynomial `0x07`, initial value `0x00`, no reflection, no final XOR). The receiver reconstructs the bytes by measuring the two FSK carriers. The first text test transmitted and recovered `HELLO` using the original shared-clock loopback.
+
+This milestone introduced the packet format later reused by the second ESP32, but the initial successful UI test was **not** an independent-clock experiment.
+
+- [ASCII/text editor transmitter firmware](firmware/FSK_UI_Text_Messages.ino)
+- [Text-packet format and implementation notes](docs/milestone9_ascii_text_messages.md)
+
+## Milestone 10 — Independent two-ESP32 wired FSK communication
+
+**Hardware validation: December 27, 2026**
+
+I moved the analog receiver's conditioned ADC signal from the original ESP32 GPIO34 to **GPIO34 of a second ESP32**. The devices share a common ground but have their own USB power and clocks. The first ESP32 retains the OLED/buttons and AD9833 transmitter. The second continually samples the MCP6022-conditioned analog signal and independently searches for the 16-bit packet header before decoding type, length, payload, and CRC-8.
+
+I tested the link incrementally at **100 bit/s** with **20,000 ADC samples/s** on the receiver:
+
+| Test | Observed result |
+|---|---|
+| Analog path on ESP32 #2 | ADC min roughly 1,105–1,136 counts, max 2,480–2,490, average ~1,797; no 0/4095 clipping observed in supplied readings |
+| Frequency detection | Idle carrier identified as 2 kHz; both 2 kHz and 4 kHz classified during a transmission |
+| Header detection (after duplicate-reporting bug fix) | Two button presses produced two distinct 16/16 header matches; scores 0.979 and 0.980 |
+| ASCII packet #1 | `HELLO`, length 5, header score 1.000, CRC received/calculated `0x5B`/`0x5B`: **PASS** |
+| ASCII packet #2 | User-edited text decoded as `FDKKM`, length 5, header score 1.000, CRC `0x6C`/`0x6C`: **PASS** |
+| Binary message | `10110010` recovered with matching CRC `0x52` in a later displayed result |
+| Packet diagnostics in the two-text-packet log | 2 CRC passes, 0 CRC failures, 0 ring-buffer overruns |
+
+These are **functional demonstrations of a separate transmitter and receiver**, not a formal packet-error-rate or BER measurement. The earlier 2,500-bit/s result was measured with the original shared-clock firmware and should not be applied to this two-ESP32 setup. The receiver currently expects 100 bit/s; other speeds require further implementation and testing.
+
+A previous synchronization-test sketch reported the same header repeatedly due to unsigned cursor arithmetic; that bookkeeping bug was corrected and two separate header events were subsequently verified. An unrelated intermittent garbled-character symptom appeared in the USB Serial Monitor, including with a simple counter-only sketch. The ESP32 counters continued without resetting; the cause has **not** been established, and this issue is tracked separately from the successful CRC results.
+
+**Current display limitation:** ESP32 #1 still runs the legacy combined TX/RX user-interface sketch. Because its GPIO34 ADC wire has been moved to ESP32 #2, the original OLED may report a failed local RX test; that indication does **not** describe the second ESP32's reception. The authoritative receive results are ESP32 #2's Serial Monitor. A dedicated TX-only UI is future cleanup.
+
+- [Detailed Milestone 10 wiring, tests, and limitations](docs/milestone10_independent_esp32_link.md)
+- [Manual validation evidence](results/milestone10_manual_validation.csv)
+- [ESP32 #1 OLED transmitter firmware](firmware/FSK_UI_Text_Messages.ino)
+- [ESP32 #2 independent text/CRC receiver firmware](firmware/FSK_RX_Text_CRC_Test.ino)
+- [Power-down and restoration notes](docs/hardware_storage_and_restore.md)
+
 ## What's next
 
-I want to characterize receiver sensitivity using controlled amplitude changes and interference, then test a range of user-selected payload patterns. Longer-term work includes tighter ADC timing, independently timed TX/RX devices, programmable attenuation, and a custom PCB with a neater physical interface.
+The independent two-device wired link is functioning at 100 bit/s. Before designing a PCB, I want to measure repeatability across controlled trials, test higher bit rates with separate clocks, characterize attenuation and interference, and simplify the transmitter OLED so it reports transmission status rather than its disconnected legacy loopback ADC. I also plan a thorough firmware walkthrough and to investigate occasional garbled USB serial output if it persists.
 
 ## Notes on the results
 
